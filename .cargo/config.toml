@@ -1,0 +1,4 @@
+# MSVC C 런타임(VCRUNTIME140.dll 등)을 정적 링크한다.
+# Visual C++ 재배포 패키지가 없는 PC에서도 exe 하나로 실행되게 하기 위함.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

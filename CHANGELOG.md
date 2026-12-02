@@ -6,9 +6,15 @@ key2gksrmf의 버전별 변경 내역입니다. 형식은 [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-02
+
 ### Changed
 
 - 웹 데모에서 상단 설명과 SEO 문구를 제거하고 GitHub·Windows 앱 링크를 footer로 이동했다.
+
+### Fixed
+
+- Visual C++ 재배포 패키지가 없는 PC에서 `VCRUNTIME140.dll이 없어 실행할 수 없다`는 오류로 시작되지 않던 문제. MSVC C 런타임을 정적 링크(`.cargo/config.toml`의 `+crt-static`)해 exe 하나로 실행된다.
 
 ## [0.3.0] - 2026-10-31
 
@@ -113,7 +119,8 @@ key2gksrmf의 버전별 변경 내역입니다. 형식은 [Keep a Changelog](htt
 
 - 첫 릴리스. 트레이 상주 에디터에서 물리키를 두벌식 한글로 조합.
 
-[Unreleased]: https://github.com/noelfania/key2gksrmf/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/noelfania/key2gksrmf/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/noelfania/key2gksrmf/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/noelfania/key2gksrmf/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/noelfania/key2gksrmf/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/noelfania/key2gksrmf/compare/v0.1.1226...v0.2.0
