@@ -6,6 +6,8 @@ key2gksrmf의 버전별 변경 내역입니다. 형식은 [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
 ### Added
 
 - 상단바에 탭 표시(`→`)·개행 표시(`↵`) 토글 버튼을 추가했다. 켜면 탭 칸에 `→`, 행 끝(Wrap으로 꺾인 자리는 제외)에 `↵`가 흐린 색으로 보인다. 둘은 따로 켜고 끄며 설정(`show_tabs`, `show_newlines`)에 저장된다.
@@ -137,7 +139,8 @@ key2gksrmf의 버전별 변경 내역입니다. 형식은 [Keep a Changelog](htt
 
 - 첫 릴리스. 트레이 상주 에디터에서 물리키를 두벌식 한글로 조합.
 
-[Unreleased]: https://github.com/noelfania/key2gksrmf/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/noelfania/key2gksrmf/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/noelfania/key2gksrmf/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/noelfania/key2gksrmf/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/noelfania/key2gksrmf/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/noelfania/key2gksrmf/compare/v0.2.0...v0.2.1
