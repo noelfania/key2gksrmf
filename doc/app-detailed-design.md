@@ -174,9 +174,9 @@ flowchart TD
 커스텀 그리기 자식 창 `k2g_toolbar` 하나로 그린다 (메모리 DC 더블버퍼, 도형은 GDI+ 안티앨리어싱, 글자는 GDI ClearType). 테마 버튼 컨트롤을 쓰지 않으므로 다크 모드 색을 그대로 적용할 수 있다.
 
 ```
-╭────┬────╮ [F1]                 ╭──────────╮ ╭───╮
-│ 한 │ A  │                      │ ↵ [Alt+Z]│ │ 📌│
-╰────┴────╯                      ╰──────────╯ ╰───╯
+╭────┬────╮ [F1]       ╭───╮╭───╮╭──────────╮╭───╮╭───╮
+│ 한 │ A  │            │ → ││ ↵ ││ ↵ [Alt+Z]││ ☼ ││ 📌│
+╰────┴────╯            ╰───╯╰───╯╰──────────╯╰───╯╰───╯
 ```
 
 | 영역 | 클릭 시 `WM_COMMAND` | 설명 |
@@ -184,11 +184,13 @@ flowchart TD
 | `한` 칸 | `IDC_MODE_HAN` (2002) | 세그먼트, 선택 칸은 강조색 배경 |
 | `A` 칸 | `IDC_MODE_ENG` (2003) | |
 | `F1` 배지 | 현재 모드의 반대 | 단축키 표시 겸 토글 |
+| 탭 표시 (`→`, Segoe UI Symbol) | `IDC_SHOW_TABS` (2007) | 켜짐 표시는 Wrap과 같음. 설정 `show_tabs` |
+| 개행 표시 (`↵`, Segoe UI Symbol) | `IDC_SHOW_NEWLINES` (2008) | 설정 `show_newlines` |
 | Wrap (↵ `E751`) + `Alt+Z` 배지 | `IDC_WORD_WRAP_CHECK` (2004) | 켜짐: 옅은 강조색 배경 + 강조색 아이콘 |
 | 투명도 (`E793`) | `IDC_OPACITY_BUTTON` (2006) | 슬라이더 팝업 토글. 투명도 > 0이면 켜짐 표시, 툴팁에 현재 % |
 | 항상 위 (핀 `E718`/`E840`) | `IDC_ALWAYS_ON_TOP_CHECK` (2001) | 트레이 메뉴와 동기화 |
 
-- 상태는 `editor_window::toolbar_set_state(han, wrap, topmost, transparency)`로 반영 (`main::sync_toolbar`)
+- 상태는 `editor_window::toolbar_set_state(ToolbarFlags { .. })`로 반영 (`main::sync_toolbar`)
 - hover/press는 `TrackMouseEvent`·`SetCapture`로 추적, 눌렀다 같은 영역에서 떼면 실행
 - 창이 좁아 모두 들어가지 않으면 단축키 배지부터 숨긴다 (툴팁에는 계속 단축키 표시)
 - 툴팁: `tooltips_class32` 하나에 영역별 rect 도구(`TTF_SUBCLASS`), 리사이즈 시 `TTM_NEWTOOLRECTW`
@@ -204,6 +206,17 @@ flowchart TD
 - `EM_SETLIMITTEXT(0)`으로 기본 입력 한도(32,767자) 해제
 - 내장 폰트 `WM_SETFONT` 적용
 - `WM_ACTIVATE` 시 에디터에 자동 포커스 (Alt+Tab 복귀 후 즉시 타이핑 가능)
+- `Home`/`End`(+`Shift`): EDIT 기본은 Wrap으로 꺾인 시각행 기준이라 `InputController::home_end`가 직접 처리한다. 실제 행 시작(앞의 마지막 `\n` 뒤)·끝(뒤의 첫 `\r`)으로 가고, Shift면 기준점(캐럿이 아닌 쪽 끝)부터 선택한다. 캐럿 쪽 끝은 `EM_GETSEL`로 알 수 없어 `GetCaretPos`와 가까운 끝으로 판단한다 (`EditBuffer::caret`). `Ctrl+Home`/`Ctrl+End`는 EDIT 기본 동작
+- 붙여넣기: `edit_proc`가 `WM_PASTE`(Ctrl+V·우클릭 메뉴 모두)를 가로채 클립보드 `CF_UNICODETEXT`를 읽고 `InputController::paste`로 넣는다. EDIT는 CRLF만 줄바꿈으로 보여 주므로 `normalize_newlines`가 홀로 있는 LF·CR과 U+2028·U+2029를 CRLF로 바꾼다
+- 탭 너비: `EM_SETTABSTOPS`로 탭 간격을 현재 폰트의 공백 4개 너비로 맞춘다 (`apply_tab_width`, 폰트 적용마다 재호출). 탭은 고정 폭이 아니라 다음 탭 위치까지 띄운다
+
+#### 탭(→)·개행(↵) 표시
+
+- EDIT에는 공백 문자 표시 기능이 없어서, 표시가 켜져 있으면 `edit_proc`가 `WM_PAINT`를 가로챈다 (`paint_edit_with_marks`)
+  - 메모리 DC를 배경색으로 칠하고 → 원래 EDIT 프로시저에 `WM_PRINTCLIENT`로 본문을 그리게 한 뒤 → 기호를 선(펜)으로 그리고 → 한 번에 `BitBlt`. `WM_ERASEBKGND`는 무시
+  - 화면에 직접 덧그리지 않으므로 깜빡임이나 지난 기호 잔상이 없다
+- EDIT는 입력·선택·스크롤 때 `WM_PAINT` 밖에서 글자를 바로 그리므로, 그런 메시지 뒤에는 `InvalidateRect(edit, None, false)`로 다시 그리기를 요청한다 (`main::redraws_text`). 여러 번 요청해도 `WM_PAINT` 한 번으로 합쳐진다
+- 위치: `EM_POSFROMCHAR`. 탭은 탭 문자 위치부터 다음 글자 위치까지의 칸 안에 화살표, 개행은 `\r\n` 직전 위치(행 끝)에 `↵`. Wrap으로 꺾인 시각행 끝에는 그리지 않는다
 
 #### 레이아웃·구분선
 
@@ -317,7 +330,7 @@ flowchart TD
     altCheck -->|Other Alt| defaultEdit
     altCheck -->|No| ctrlCheck{Ctrl?}
     ctrlCheck -->|Ctrl+A| selectAll[SelectAll]
-    ctrlCheck -->|Ctrl+Backspace| deleteWord[DeleteWordOrComposeStep]
+    ctrlCheck -->|Ctrl+Backspace| deleteWord[CommitThenDeleteWord]
     ctrlCheck -->|Other Ctrl| defaultEdit[Default EDIT]
     ctrlCheck -->|No| modeCheck{Han mode?}
     modeCheck -->|Yes| mapKey[map_physical_key_to_eng]
@@ -370,7 +383,8 @@ flowchart TD
 ### 7.2 저장 규칙
 
 - 경로: 실행 파일과 같은 디렉터리의 `config.json`
-- 저장 시점: 항상 위/시작 시 기동/Wrap/전역 단축키 토글, 창 숨김·종료·destroy 시 위치·크기
+- 저장 시점: 항상 위/시작 시 기동/Wrap/전역 단축키/탭·개행 표시 토글, 위치·크기는 창 숨김·이동·크기 조절 종료(`WM_EXITSIZEMOVE`)·Windows 세션 종료(`WM_ENDSESSION`)·destroy 시
+- 창 위치는 `GetWindowRect` 화면 좌표로 저장한다 (시작 시 `CreateWindowExW`에 그대로 넘김). `rcNormalPosition`은 작업 영역 좌표라 최소화 중일 때만 쓴다
 - 파싱 실패: `.json.bak` 백업 후 기본값
 
 ---

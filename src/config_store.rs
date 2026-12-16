@@ -164,6 +164,12 @@ pub struct AppConfig {
     /// 창 투명도(%). 0 = 불투명, 최대 `MAX_TRANSPARENCY`.
     #[serde(default)]
     pub transparency: u8,
+    /// 탭을 `→`로 표시
+    #[serde(default)]
+    pub show_tabs: bool,
+    /// 개행을 `↵`로 표시
+    #[serde(default)]
+    pub show_newlines: bool,
     #[serde(default)]
     pub colors: ColorConfig,
     #[serde(default)]
@@ -180,6 +186,8 @@ impl Default for AppConfig {
             word_wrap: default_word_wrap(),
             global_hotkey_open: false,
             transparency: 0,
+            show_tabs: false,
+            show_newlines: false,
             colors: ColorConfig::default(),
             colors_dark: DarkColorConfig::default(),
             window: WindowSize::default(),
