@@ -25,7 +25,10 @@ use windows::{
             Gdi::*,
         },
         System::{
-            LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount,
+            DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard},
+            LibraryLoader::GetModuleHandleW,
+            Memory::{GlobalLock, GlobalUnlock},
+            SystemInformation::GetTickCount,
             Threading::CreateMutexW,
         },
         UI::{
@@ -58,6 +61,8 @@ const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20)
 const HOTKEY_ID_OPEN: i32 = 1;
 // 트레이 클릭 직전까지 창이 활성 상태였다고 볼 시간 (ms)
 const TRAY_TOGGLE_ACTIVE_WINDOW_MS: u32 = 500;
+// 앱을 열 때 에디터에 미리 만들어 둘 줄 수 (거터에 1~N번이 보이도록)
+const INITIAL_BLANK_LINES: usize = 10;
 
 // 전역 상태 (Win32 콜백에서 접근하기 위해 전역으로 관리)
 static mut G_HWND_MAIN: HWND = HWND(0 as _);
@@ -106,13 +111,52 @@ unsafe fn commit_composition() {
     input().commit();
 }
 
-/// 입력 모드·Wrap·항상 위·투명도 상태를 상단바에 반영한다.
+/// 입력 모드·탭/개행 표시·Wrap·항상 위·투명도 상태를 상단바에 반영한다.
 unsafe fn sync_toolbar() {
-    let mode = input().mode();
-    let (wrap, topmost, transparency) = G_CONFIG
+    let han = input().mode() == InputMode::Han;
+    let flags = match G_CONFIG.as_ref() {
+        Some(c) => editor_window::ToolbarFlags {
+            han,
+            tabs: c.show_tabs,
+            newlines: c.show_newlines,
+            wrap: c.word_wrap,
+            topmost: c.always_on_top,
+            transparency: c.transparency,
+        },
+        None => editor_window::ToolbarFlags {
+            han,
+            tabs: false,
+            newlines: false,
+            wrap: true,
+            topmost: false,
+            transparency: 0,
+        },
+    };
+    editor_window::toolbar_set_state(flags);
+}
+
+/// 설정의 탭·개행 표시 여부를 에디터에 반영한다.
+unsafe fn apply_whitespace_marks() {
+    let (tabs, newlines) = G_CONFIG
         .as_ref()
-        .map_or((true, false, 0), |c| (c.word_wrap, c.always_on_top, c.transparency));
-    editor_window::toolbar_set_state(mode == InputMode::Han, wrap, topmost, transparency);
+        .map_or((false, false), |c| (c.show_tabs, c.show_newlines));
+    editor_window::set_whitespace_marks(G_HWND_EDIT, tabs, newlines);
+}
+
+/// 상단바 `→`(탭)·`↵`(개행) 버튼: 표시를 켜고 끄고 설정에 저장한다.
+unsafe fn toggle_whitespace_mark(newlines: bool) {
+    let Some(cfg) = G_CONFIG.as_mut() else {
+        return;
+    };
+    if newlines {
+        cfg.show_newlines = !cfg.show_newlines;
+    } else {
+        cfg.show_tabs = !cfg.show_tabs;
+    }
+    config_store::save(cfg);
+    apply_whitespace_marks();
+    sync_toolbar();
+    focus_editor();
 }
 
 unsafe fn get_edit_text(hwnd: HWND) -> String {
@@ -143,6 +187,8 @@ unsafe fn apply_font_to_edit(hwnd: HWND) {
     if let Some(font) = G_EMBEDDED_FONT.as_ref() {
         font_manager::apply_font_to_control(hwnd, font.hfont());
     }
+    // 탭 너비는 폰트 기준으로 환산하므로 폰트를 바꿀 때마다 다시 맞춘다
+    editor_window::apply_tab_width(hwnd);
 }
 
 unsafe fn relayout(hwnd: HWND) {
@@ -569,20 +615,29 @@ unsafe fn min_window_size(style: WINDOW_STYLE, ex_style: WINDOW_EX_STYLE) -> (i3
     ((rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1))
 }
 
+/// 창 위치·크기를 설정에 저장한다. 시작 시 `CreateWindowExW`에 그대로 넘기므로 화면 좌표로 저장한다.
+/// (`GetWindowPlacement`의 `rcNormalPosition`은 작업 영역 기준 좌표라 작업 표시줄 위치에 따라 어긋난다)
 unsafe fn save_window_bounds(hwnd: HWND) {
-    let mut wp = WINDOWPLACEMENT {
-        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
-        ..Default::default()
-    };
-    if GetWindowPlacement(hwnd, &mut wp).is_ok() {
-        if let Some(cfg) = G_CONFIG.as_mut() {
-            let rect = wp.rcNormalPosition;
-            cfg.window.x = Some(rect.left);
-            cfg.window.y = Some(rect.top);
-            cfg.window.width = rect.right - rect.left;
-            cfg.window.height = rect.bottom - rect.top;
-            config_store::save(cfg);
+    let mut rect = RECT::default();
+    if IsIconic(hwnd).as_bool() {
+        // 최소화 중이면 화면 좌표가 의미 없으므로 복원 위치를 쓴다
+        let mut wp = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        if GetWindowPlacement(hwnd, &mut wp).is_err() {
+            return;
         }
+        rect = wp.rcNormalPosition;
+    } else if GetWindowRect(hwnd, &mut rect).is_err() {
+        return;
+    }
+    if let Some(cfg) = G_CONFIG.as_mut() {
+        cfg.window.x = Some(rect.left);
+        cfg.window.y = Some(rect.top);
+        cfg.window.width = rect.right - rect.left;
+        cfg.window.height = rect.bottom - rect.top;
+        config_store::save(cfg);
     }
 }
 
@@ -726,7 +781,25 @@ unsafe extern "system" fn wnd_proc(
 
             apply_font_to_edit(G_HWND_EDIT);
             editor_window::apply_editor_padding(G_HWND_EDIT);
+            // 시작 시 거터에 1~10번이 보이도록 빈 줄 10개로 연다 (캐럿은 1행 맨 앞)
+            set_edit_text(G_HWND_EDIT, &"\r\n".repeat(INITIAL_BLANK_LINES - 1));
+            set_selection(G_HWND_EDIT, 0, 0);
+            apply_whitespace_marks();
             editor_window::invalidate_gutter();
+            LRESULT(0)
+        }
+
+        WM_EXITSIZEMOVE => {
+            // 이동·크기 조절이 끝날 때마다 저장한다. PC 종료·강제 종료처럼 저장할 기회가 없어도 위치가 남는다
+            save_window_bounds(hwnd);
+            LRESULT(0)
+        }
+
+        WM_ENDSESSION => {
+            // Windows 종료·재시작·로그오프: WM_DESTROY 없이 프로세스가 끝나므로 여기서 저장한다
+            if wparam.0 != 0 {
+                save_window_bounds(hwnd);
+            }
             LRESULT(0)
         }
 
@@ -814,6 +887,16 @@ unsafe extern "system" fn wnd_proc(
                 editor_window::IDC_WORD_WRAP_CHECK => {
                     if notif == BN_CLICKED as u16 {
                         toggle_word_wrap(hwnd);
+                    }
+                }
+                editor_window::IDC_SHOW_TABS => {
+                    if notif == BN_CLICKED as u16 {
+                        toggle_whitespace_mark(false);
+                    }
+                }
+                editor_window::IDC_SHOW_NEWLINES => {
+                    if notif == BN_CLICKED as u16 {
+                        toggle_whitespace_mark(true);
                     }
                 }
                 editor_window::IDC_GUTTER_LINE => {
@@ -925,6 +1008,17 @@ unsafe extern "system" fn edit_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // 탭·개행 표시 중에는 본문과 기호를 메모리 DC에서 합쳐 그린다 (깜빡임 방지)
+    if editor_window::whitespace_marks_enabled() {
+        match msg {
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                editor_window::paint_edit_with_marks(hwnd, G_ORIG_EDIT_PROC);
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
     let result = edit_proc_inner(hwnd, msg, wparam, lparam);
     // 커서 이동·스크롤·편집 후 행 번호 거터 갱신
     match msg {
@@ -934,7 +1028,49 @@ unsafe extern "system" fn edit_proc(
         }
         _ => {}
     }
+    if editor_window::whitespace_marks_enabled() && redraws_text(msg, wparam) {
+        // 배경을 지우지 않고 다시 그리기만 요청한다. 여러 번 요청돼도 WM_PAINT 한 번으로 합쳐진다.
+        let _ = InvalidateRect(hwnd, None, false);
+    }
     result
+}
+
+/// EDIT가 WM_PAINT 밖에서 글자를 직접 그렸을 수 있는 메시지인지 (입력·선택·스크롤).
+/// 그런 메시지 뒤에는 기호가 빠진 자리가 생기므로 다시 그리기를 요청한다.
+fn redraws_text(msg: u32, wparam: WPARAM) -> bool {
+    const MK_LBUTTON: usize = 0x0001;
+    const EM_SETSEL_MSG: u32 = 0x00B1;
+    const EM_REPLACESEL_MSG: u32 = 0x00C2;
+    const EM_UNDO_MSG: u32 = 0x00C7;
+    match msg {
+        WM_MOUSEMOVE => wparam.0 & MK_LBUTTON != 0,
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR | WM_LBUTTONDOWN | WM_LBUTTONUP
+        | WM_LBUTTONDBLCLK | WM_TIMER | WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL | WM_SETFOCUS
+        | WM_KILLFOCUS | WM_PASTE | WM_CUT | WM_CLEAR | WM_UNDO | WM_SETTEXT | EM_SETSEL_MSG
+        | EM_REPLACESEL_MSG | EM_UNDO_MSG => true,
+        _ => false,
+    }
+}
+
+/// 클립보드의 유니코드 텍스트. 텍스트가 없거나 열 수 없으면 None.
+unsafe fn clipboard_text(owner: HWND) -> Option<String> {
+    const CF_UNICODETEXT: u32 = 13;
+    OpenClipboard(owner).ok()?;
+    let mut text = None;
+    if let Ok(handle) = GetClipboardData(CF_UNICODETEXT) {
+        let hglobal = HGLOBAL(handle.0);
+        let ptr = GlobalLock(hglobal) as *const u16;
+        if !ptr.is_null() {
+            let mut len = 0usize;
+            while *ptr.add(len) != 0 {
+                len += 1;
+            }
+            text = Some(String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len)));
+            let _ = GlobalUnlock(hglobal);
+        }
+    }
+    let _ = CloseClipboard();
+    text
 }
 
 // 메시지가 만들어질 당시의 키 상태 (GetAsyncKeyState는 처리 시점 상태라 빠른 입력에서 어긋난다)
@@ -971,6 +1107,16 @@ unsafe fn edit_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
 
     if msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN {
         input().on_mouse_down();
+    }
+
+    // Ctrl+V·우클릭 붙여넣기 모두 WM_PASTE로 온다. LF·CR 개행을 CRLF로 맞춰 넣는다
+    // (EDIT는 CRLF만 줄바꿈으로 보여 준다). 클립보드에 텍스트가 없으면 기본 동작에 맡긴다.
+    if msg == WM_PASTE {
+        if let Some(text) = clipboard_text(hwnd) {
+            let mut buf = editor_window::EditBuffer(hwnd);
+            input().paste(&mut buf, &text);
+            return LRESULT(0);
+        }
     }
 
     CallWindowProcW(G_ORIG_EDIT_PROC, hwnd, msg, wparam, lparam)

@@ -23,7 +23,7 @@ use windows::{
             TTS_NOPREFIX, TTTOOLINFOW,
         },
         UI::Input::KeyboardAndMouse::{
-            ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+            GetFocus, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
         },
         UI::WindowsAndMessaging::*,
     },
@@ -39,6 +39,8 @@ pub const IDC_MODE_ENG: u32 = 2003;
 pub const IDC_WORD_WRAP_CHECK: u32 = 2004;
 pub const IDC_GUTTER_LINE: u32 = 2005;
 pub const IDC_OPACITY_BUTTON: u32 = 2006;
+pub const IDC_SHOW_TABS: u32 = 2007;
+pub const IDC_SHOW_NEWLINES: u32 = 2008;
 
 // ---------- DPI 배율 (치수는 모두 96 DPI 기준 값) ----------
 
@@ -73,7 +75,8 @@ pub unsafe fn gutter_width() -> i32 {
 
 /// 상단바 컨트롤이 겹치지 않는 최소 클라이언트 폭 (배지는 숨겨진 상태 기준).
 pub unsafe fn min_client_width() -> i32 {
-    let toolbar = TB_MARGIN + SEG_CELL_W * 2 + 16 + (BTN_W + BTN_GAP) * 2 + BTN_W + TB_MARGIN;
+    // 한/A 세그먼트 + 버튼 5개(탭·개행·Wrap·투명도·항상 위)
+    let toolbar = TB_MARGIN + SEG_CELL_W * 2 + 16 + (BTN_W + BTN_GAP) * 4 + BTN_W + TB_MARGIN;
     px(toolbar.max(240))
 }
 
@@ -92,6 +95,10 @@ const EM_GETFIRSTVISIBLELINE: u32 = 0x00CE;
 const EM_SETSEL_RAW: u32 = 0x00B1;
 const EM_REPLACESEL_RAW: u32 = 0x00C2;
 const EM_SETLIMITTEXT_RAW: u32 = 0x00C5;
+const EM_SETTABSTOPS_RAW: u32 = 0x00CB;
+
+// 탭 한 칸의 너비 (공백 몇 개 분량)
+const TAB_WIDTH_SPACES: i32 = 4;
 
 /// 실제 EDIT 컨트롤을 입력 컨트롤러의 TextBuffer로 감싼다.
 pub struct EditBuffer(pub HWND);
@@ -136,6 +143,37 @@ impl TextBuffer for EditBuffer {
                 WPARAM(1),
                 LPARAM(wide.as_ptr() as isize),
             );
+        }
+    }
+
+    /// EM_GETSEL은 (작은 쪽, 큰 쪽)만 알려 주므로, 화면 캐럿 위치와 더 가까운 끝을 캐럿으로 본다.
+    /// 포커스가 없으면(캐럿 없음) 끝 쪽을 캐럿으로 본다.
+    fn caret(&self) -> u32 {
+        let (start, end) = self.selection();
+        if start == end {
+            return end;
+        }
+        unsafe {
+            let mut pt = POINT::default();
+            if GetFocus() != self.0 || GetCaretPos(&mut pt).is_err() {
+                return end;
+            }
+            let dist = |index: u32| {
+                pos_from_char(self.0, index as usize)
+                    .map_or(i32::MAX, |(x, y)| (x - pt.x).abs() + (y - pt.y).abs())
+            };
+            if dist(start) < dist(end) {
+                start
+            } else {
+                end
+            }
+        }
+    }
+
+    fn scroll_caret(&mut self) {
+        const EM_SCROLLCARET: u32 = 0x00B7;
+        unsafe {
+            SendMessageW(self.0, EM_SCROLLCARET, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -327,22 +365,37 @@ const GLYPH_WRAP: &str = "\u{E751}";
 const GLYPH_PIN: &str = "\u{E718}";
 const GLYPH_PINNED: &str = "\u{E840}";
 const GLYPH_OPACITY: &str = "\u{E793}";
+// 탭·개행 표시 기호 (상단바 버튼과 에디터 표시에 같이 쓴다, Segoe UI Symbol)
+const MARK_TAB: &str = "→";
+const MARK_NEWLINE: &str = "↵";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
     Han = 1,
     Eng,
     ModeBadge,
+    Tabs,
+    Newlines,
     Wrap,
     Opacity,
     Pin,
 }
 
-const ALL_PARTS: [Part; 6] =
-    [Part::Han, Part::Eng, Part::ModeBadge, Part::Wrap, Part::Opacity, Part::Pin];
+const ALL_PARTS: [Part; 8] = [
+    Part::Han,
+    Part::Eng,
+    Part::ModeBadge,
+    Part::Tabs,
+    Part::Newlines,
+    Part::Wrap,
+    Part::Opacity,
+    Part::Pin,
+];
 
 struct ToolbarState {
     han: bool,
+    tabs: bool,
+    newlines: bool,
     wrap: bool,
     topmost: bool,
     transparency: u8,
@@ -353,6 +406,8 @@ struct ToolbarState {
 
 static mut G_TOOLBAR: ToolbarState = ToolbarState {
     han: true,
+    tabs: false,
+    newlines: false,
     wrap: true,
     topmost: false,
     transparency: 0,
@@ -366,6 +421,7 @@ static mut G_TOOLTIP_HWND: HWND = HWND(0 as _);
 struct ToolbarFonts {
     mode: HFONT,
     icon: HFONT,
+    symbol: HFONT,
     badge: HFONT,
     mode_badge_w: i32,
     wrap_badge_w: i32,
@@ -420,6 +476,7 @@ unsafe fn delete_toolbar_fonts() {
     if let Some(f) = G_TB_FONTS.take() {
         let _ = DeleteObject(HGDIOBJ(f.mode.0));
         let _ = DeleteObject(HGDIOBJ(f.icon.0));
+        let _ = DeleteObject(HGDIOBJ(f.symbol.0));
         let _ = DeleteObject(HGDIOBJ(f.badge.0));
     }
 }
@@ -430,11 +487,12 @@ pub unsafe fn refresh_toolbar_fonts() {
     let hdc = GetDC(None);
     let mode = create_font(px(14), FW_NORMAL.0 as i32, w!("Pretendard"));
     let icon = create_icon_font(hdc, px(16));
+    let symbol = create_font(px(16), FW_NORMAL.0 as i32, MARK_FONT_FACE);
     let badge = create_font(px(12), FW_NORMAL.0 as i32, w!("Segoe UI"));
     let mode_badge_w = text_width(hdc, badge, app_info::SHORTCUT_TOGGLE_MODE) + px(BADGE_PAD_X) * 2;
     let wrap_badge_w = text_width(hdc, badge, app_info::SHORTCUT_WORD_WRAP) + px(BADGE_PAD_X) * 2;
     ReleaseDC(None, hdc);
-    G_TB_FONTS = Some(ToolbarFonts { mode, icon, badge, mode_badge_w, wrap_badge_w });
+    G_TB_FONTS = Some(ToolbarFonts { mode, icon, symbol, badge, mode_badge_w, wrap_badge_w });
     if G_TOOLBAR_HWND != HWND(0 as _) {
         update_tooltip_rects(G_TOOLBAR_HWND);
         let _ = InvalidateRect(G_TOOLBAR_HWND, None, false);
@@ -446,6 +504,8 @@ struct ToolbarLayout {
     han: RECT,
     eng: RECT,
     mode_badge: Option<RECT>,
+    tabs: RECT,
+    newlines: RECT,
     wrap: RECT,
     wrap_badge: Option<RECT>,
     opacity: RECT,
@@ -458,6 +518,8 @@ impl ToolbarLayout {
             Part::Han => Some(self.han),
             Part::Eng => Some(self.eng),
             Part::ModeBadge => self.mode_badge,
+            Part::Tabs => Some(self.tabs),
+            Part::Newlines => Some(self.newlines),
             Part::Wrap => Some(self.wrap),
             Part::Opacity => Some(self.opacity),
             Part::Pin => Some(self.pin),
@@ -487,13 +549,15 @@ unsafe fn toolbar_layout(width: i32) -> ToolbarLayout {
     let wrap_full_w = btn_w + wrap_badge_w + px(4);
     // 배지까지 모두 들어갈 폭이 아니면 배지를 숨긴다
     let needed = margin * 2 + cell_w * 2 + px(BADGE_GAP) + mode_badge_w + px(16)
-        + wrap_full_w + (px(BTN_GAP) + btn_w) * 2;
+        + wrap_full_w + (px(BTN_GAP) + btn_w) * 4;
     let show_badges = width >= needed;
 
     let pin = rect_xywh(width - margin - btn_w, y, btn_w, ctrl_h);
     let wrap_w = if show_badges { wrap_full_w } else { btn_w };
     let opacity = rect_xywh(pin.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
     let wrap = rect_xywh(opacity.left - px(BTN_GAP) - wrap_w, y, wrap_w, ctrl_h);
+    let newlines = rect_xywh(wrap.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
+    let tabs = rect_xywh(newlines.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
 
     ToolbarLayout {
         segment,
@@ -501,6 +565,8 @@ unsafe fn toolbar_layout(width: i32) -> ToolbarLayout {
         eng: rect_xywh(segment.left + cell_w, y, cell_w, ctrl_h),
         mode_badge: show_badges
             .then(|| rect_xywh(segment.right + px(BADGE_GAP), badge_y, mode_badge_w, badge_h)),
+        tabs,
+        newlines,
         wrap,
         wrap_badge: show_badges
             .then(|| rect_xywh(wrap.left + btn_w - px(2), badge_y, wrap_badge_w, badge_h)),
@@ -523,9 +589,22 @@ unsafe fn hit_test(hwnd: HWND, x: i32, y: i32) -> Option<Part> {
         .find(|&p| layout.rect(p).is_some_and(|r| PtInRect(&r, pt).as_bool()))
 }
 
-/// 모드·Wrap·항상 위·투명도 상태를 상단바에 반영한다.
-pub unsafe fn toolbar_set_state(han: bool, wrap: bool, topmost: bool, transparency: u8) {
+/// 상단바 버튼들의 켜짐 상태
+pub struct ToolbarFlags {
+    pub han: bool,
+    pub tabs: bool,
+    pub newlines: bool,
+    pub wrap: bool,
+    pub topmost: bool,
+    pub transparency: u8,
+}
+
+/// 모드·탭/개행 표시·Wrap·항상 위·투명도 상태를 상단바에 반영한다.
+pub unsafe fn toolbar_set_state(flags: ToolbarFlags) {
+    let ToolbarFlags { han, tabs, newlines, wrap, topmost, transparency } = flags;
     G_TOOLBAR.han = han;
+    G_TOOLBAR.tabs = tabs;
+    G_TOOLBAR.newlines = newlines;
     G_TOOLBAR.wrap = wrap;
     G_TOOLBAR.topmost = topmost;
     if G_TOOLBAR.transparency != transparency {
@@ -548,6 +627,8 @@ unsafe fn part_command(part: Part) -> u32 {
                 IDC_MODE_HAN
             }
         }
+        Part::Tabs => IDC_SHOW_TABS,
+        Part::Newlines => IDC_SHOW_NEWLINES,
         Part::Wrap => IDC_WORD_WRAP_CHECK,
         Part::Opacity => IDC_OPACITY_BUTTON,
         Part::Pin => IDC_ALWAYS_ON_TOP_CHECK,
@@ -776,8 +857,10 @@ unsafe fn paint_toolbar(hwnd: HWND) {
             }
         }
 
-        // Wrap·투명도·항상 위 토글 버튼
+        // 탭·개행 표시·Wrap·투명도·항상 위 토글 버튼
         let toggles = [
+            (Part::Tabs, st.tabs),
+            (Part::Newlines, st.newlines),
             (Part::Wrap, st.wrap),
             (Part::Opacity, st.transparency > 0),
             (Part::Pin, st.topmost),
@@ -821,6 +904,10 @@ unsafe fn paint_toolbar(hwnd: HWND) {
         draw_text_centered(hdc, fonts.mode, "한", layout.han, han_color);
         draw_text_centered(hdc, fonts.mode, "A", layout.eng, eng_color);
 
+        draw_text_centered(hdc, fonts.symbol, MARK_TAB, layout.tabs, if st.tabs { t.accent } else { t.text });
+        let newlines_color = if st.newlines { t.accent } else { t.text };
+        draw_text_centered(hdc, fonts.symbol, MARK_NEWLINE, layout.newlines, newlines_color);
+
         let wrap_icon = RECT { right: layout.wrap.left + px(BTN_W), ..layout.wrap };
         draw_text_centered(hdc, fonts.icon, GLYPH_WRAP, wrap_icon, if st.wrap { t.accent } else { t.text });
         let opacity_color = if st.transparency > 0 { t.accent } else { t.text };
@@ -850,6 +937,8 @@ unsafe fn part_tooltip(part: Part) -> String {
         Part::Han | Part::Eng | Part::ModeBadge => {
             format!("Hangul / English  ({})", app_info::SHORTCUT_TOGGLE_MODE)
         }
+        Part::Tabs => format!("Show tabs  ({MARK_TAB})"),
+        Part::Newlines => format!("Show line breaks  ({MARK_NEWLINE})"),
         Part::Wrap => format!("Word wrap  ({})", app_info::SHORTCUT_WORD_WRAP),
         Part::Opacity => format!("Transparency  ({}%)", G_TOOLBAR.transparency),
         Part::Pin => "Always on top".to_string(),
@@ -1327,6 +1416,232 @@ pub unsafe fn apply_editor_padding(hwnd_edit: HWND) {
         WPARAM(0),
         LPARAM(&rect as *const _ as isize),
     );
+}
+
+/// 탭 너비를 현재 폰트의 공백 4개 너비에 맞춘다.
+/// EM_SETTABSTOPS는 대화상자 단위(평균 글자 폭의 1/4)를 받으므로 px을 환산한다.
+/// WM_SETFONT로 폰트가 바뀔 때마다(시작·Wrap 토글·DPI 변경) 다시 호출해야 한다.
+pub unsafe fn apply_tab_width(hwnd_edit: HWND) {
+    if hwnd_edit == HWND(0 as _) {
+        return;
+    }
+    let hfont = HFONT(SendMessageW(hwnd_edit, WM_GETFONT, WPARAM(0), LPARAM(0)).0 as _);
+    let hdc = GetDC(hwnd_edit);
+    let old_font = if hfont != HFONT(0 as _) {
+        SelectObject(hdc, HGDIOBJ(hfont.0))
+    } else {
+        HGDIOBJ(0 as _)
+    };
+
+    let mut space = SIZE::default();
+    let _ = GetTextExtentPoint32W(hdc, &[' ' as u16], &mut space);
+    // EDIT가 대화상자 단위 환산에 쓰는 평균 글자 폭 (GdiGetCharDimensions와 같은 방식)
+    let alphabet: Vec<u16> = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+        .encode_utf16()
+        .collect();
+    let mut extent = SIZE::default();
+    let _ = GetTextExtentPoint32W(hdc, &alphabet, &mut extent);
+    let ave_char_w = (extent.cx / 26 + 1) / 2;
+
+    if old_font != HGDIOBJ(0 as _) {
+        SelectObject(hdc, old_font);
+    }
+    ReleaseDC(hwnd_edit, hdc);
+
+    if space.cx <= 0 || ave_char_w <= 0 {
+        return;
+    }
+    let target_px = space.cx * TAB_WIDTH_SPACES;
+    let tab_dlu: i32 = (target_px * 4 + ave_char_w / 2) / ave_char_w;
+    SendMessageW(
+        hwnd_edit,
+        EM_SETTABSTOPS_RAW,
+        WPARAM(1),
+        LPARAM(&tab_dlu as *const i32 as isize),
+    );
+    let _ = InvalidateRect(hwnd_edit, None, true);
+}
+
+// ---------- 탭(→)·개행(↵) 표시 ----------
+//
+// EDIT에는 공백 문자 표시 기능이 없다. 표시가 켜져 있으면 edit_proc가 WM_PAINT를 가로채
+// 메모리 DC에 EDIT 본문(WM_PRINTCLIENT)과 기호를 함께 그린 뒤 한 번에 화면으로 복사한다.
+// 화면에 덧그리지 않으므로 깜빡이거나 지난 기호가 남지 않는다.
+// EDIT가 WM_PAINT 밖에서 직접 그린 경우(입력·선택·스크롤)는 edit_proc가 다시 그리기를 요청한다.
+
+const MARK_FONT_FACE: PCWSTR = w!("Segoe UI Symbol");
+const EM_POSFROMCHAR_RAW: u32 = 0x00D6;
+const WM_PRINTCLIENT_RAW: u32 = 0x0318;
+const PRF_CLIENT_RAW: isize = 0x0004;
+
+static mut G_SHOW_TABS: bool = false;
+static mut G_SHOW_NEWLINES: bool = false;
+
+/// 탭·개행 표시를 켜고 끈다.
+pub unsafe fn set_whitespace_marks(hwnd_edit: HWND, tabs: bool, newlines: bool) {
+    G_SHOW_TABS = tabs;
+    G_SHOW_NEWLINES = newlines;
+    if hwnd_edit != HWND(0 as _) {
+        let _ = InvalidateRect(hwnd_edit, None, true);
+    }
+}
+
+pub unsafe fn whitespace_marks_enabled() -> bool {
+    G_SHOW_TABS || G_SHOW_NEWLINES
+}
+
+unsafe fn pos_from_char(edit: HWND, index: usize) -> Option<(i32, i32)> {
+    let pos = SendMessageW(edit, EM_POSFROMCHAR_RAW, WPARAM(index), LPARAM(0)).0;
+    if pos == -1 {
+        return None;
+    }
+    Some(((pos & 0xFFFF) as i16 as i32, ((pos >> 16) & 0xFFFF) as i16 as i32))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    /// 탭 칸 [x0, x1), 행 위쪽 y
+    Tab { x0: i32, x1: i32, y: i32 },
+    /// 행 끝 x, 행 위쪽 y
+    Newline { x: i32, y: i32 },
+}
+
+/// 보이는 행에서 탭 칸과 논리 행 끝(Wrap으로 꺾인 자리는 제외)을 찾는다.
+unsafe fn collect_marks(edit: HWND, fmt: &RECT) -> Vec<Mark> {
+    let text_len = GetWindowTextLengthW(edit) as usize;
+    let mut text: Vec<u16> = vec![0u16; text_len + 1];
+    GetWindowTextW(edit, &mut text);
+    text.truncate(text_len);
+
+    let (cr, lf, tab) = ('\r' as u16, '\n' as u16, '\t' as u16);
+    let mut marks = Vec::new();
+    let first = SendMessageW(edit, EM_GETFIRSTVISIBLELINE, WPARAM(0), LPARAM(0)).0.max(0) as usize;
+    let count = SendMessageW(edit, EM_GETLINECOUNT, WPARAM(0), LPARAM(0)).0.max(0) as usize;
+    for line in first..count {
+        let start = SendMessageW(edit, EM_LINEINDEX, WPARAM(line), LPARAM(0)).0;
+        if start < 0 || start as usize >= text.len() {
+            break;
+        }
+        let start = start as usize;
+        let Some((_, top)) = pos_from_char(edit, start) else { break };
+        if top >= fmt.bottom {
+            break;
+        }
+        let next = if line + 1 < count {
+            (SendMessageW(edit, EM_LINEINDEX, WPARAM(line + 1), LPARAM(0)).0.max(0) as usize)
+                .min(text.len())
+        } else {
+            text.len()
+        };
+        // 다음 시각행이 \r\n 바로 뒤에서 시작하면 논리 행 끝
+        let logical_end = next >= start + 2 && text[next - 2] == cr && text[next - 1] == lf;
+        let content_end = if logical_end { next - 2 } else { next };
+
+        if G_SHOW_TABS {
+            for i in start..content_end {
+                if text[i] != tab {
+                    continue;
+                }
+                let Some((x0, y)) = pos_from_char(edit, i) else { continue };
+                // 탭 칸 끝 = 다음 글자 위치 (같은 행일 때)
+                let x1 = match pos_from_char(edit, i + 1) {
+                    Some((x, ny)) if ny == y && x > x0 => x,
+                    _ => x0 + px(12),
+                };
+                marks.push(Mark::Tab { x0, x1, y });
+            }
+        }
+        if G_SHOW_NEWLINES && logical_end {
+            if let Some((x, y)) = pos_from_char(edit, next - 2) {
+                marks.push(Mark::Newline { x, y });
+            }
+        }
+    }
+    marks
+}
+
+unsafe fn draw_line(hdc: HDC, points: &[(i32, i32)]) {
+    let Some(&(x, y)) = points.first() else { return };
+    let _ = MoveToEx(hdc, x, y, None);
+    for &(x, y) in &points[1..] {
+        let _ = LineTo(hdc, x, y);
+    }
+}
+
+/// 기호를 선으로 그린다. 탭 화살표는 탭 칸 안에, ↵는 행 끝 뒤 한 칸 안에 맞춘다.
+unsafe fn draw_marks(hdc: HDC, marks: &[Mark], line_height: i32) {
+    let pen = CreatePen(PS_SOLID, px(1).max(1), theme().line_number);
+    let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+    let mid = |y: i32| y + line_height / 2;
+    for &mark in marks {
+        match mark {
+            Mark::Tab { x0, x1, y } => {
+                let w = x1 - x0;
+                let pad = (w / 6).max(1);
+                let (mut a, mut b) = (x0 + pad, x1 - pad);
+                let ym = mid(y);
+                if b - a < 3 {
+                    // 글자가 탭 위치 바로 앞까지 와서 탭 칸이 아주 좁으면 칸을 꽉 채워 작은 화살촉만 그린다
+                    a = x0;
+                    b = x1 - 1;
+                    if b - a < 1 {
+                        continue;
+                    }
+                    let head = (b - a).clamp(1, 2);
+                    draw_line(hdc, &[(b - head, ym - head), (b, ym), (b - head - 1, ym + head + 1)]);
+                    continue;
+                }
+                let head = ((b - a) / 3).clamp(2, (line_height / 5).max(2));
+                draw_line(hdc, &[(a, ym), (b, ym)]);
+                draw_line(hdc, &[(b - head, ym - head), (b, ym), (b - head - 1, ym + head + 1)]);
+            }
+            Mark::Newline { x, y } => {
+                let size = (line_height * 9 / 20).max(6);
+                let left = x + px(2);
+                let right = left + size;
+                let ym = mid(y);
+                let top = ym - size / 2;
+                let base = ym + size / 4;
+                let head = (size / 3).max(2);
+                draw_line(hdc, &[(right, top), (right, base), (left, base)]);
+                draw_line(hdc, &[(left + head, base - head), (left, base), (left + head + 1, base + head + 1)]);
+            }
+        }
+    }
+    SelectObject(hdc, old_pen);
+    let _ = DeleteObject(HGDIOBJ(pen.0));
+}
+
+/// 표시가 켜져 있을 때 EDIT의 WM_PAINT 처리: 본문과 기호를 메모리 DC에 그린 뒤 한 번에 복사한다.
+/// `orig`는 서브클래싱 전 EDIT 창 프로시저.
+pub unsafe fn paint_edit_with_marks(edit: HWND, orig: WNDPROC) {
+    let mut ps = PAINTSTRUCT::default();
+    let hdc_screen = BeginPaint(edit, &mut ps);
+    let mut client = RECT::default();
+    let _ = GetClientRect(edit, &mut client);
+    let (w, h) = (client.right.max(1), client.bottom.max(1));
+
+    let hdc = CreateCompatibleDC(hdc_screen);
+    let bmp = CreateCompatibleBitmap(hdc_screen, w, h);
+    let old_bmp = SelectObject(hdc, HGDIOBJ(bmp.0));
+
+    FillRect(hdc, &client, editor_bg_brush());
+    CallWindowProcW(orig, edit, WM_PRINTCLIENT_RAW, WPARAM(hdc.0 as usize), LPARAM(PRF_CLIENT_RAW));
+
+    let mut fmt = RECT::default();
+    SendMessageW(edit, EM_GETRECT, WPARAM(0), LPARAM(&mut fmt as *mut _ as isize));
+    let (_, line_height) = edit_line_metrics(edit, edit);
+    let marks = collect_marks(edit, &fmt);
+    let _ = SaveDC(hdc);
+    IntersectClipRect(hdc, fmt.left, fmt.top, fmt.right, fmt.bottom);
+    draw_marks(hdc, &marks, line_height);
+    let _ = RestoreDC(hdc, -1);
+
+    let _ = BitBlt(hdc_screen, 0, 0, w, h, hdc, 0, 0, SRCCOPY);
+    SelectObject(hdc, old_bmp);
+    let _ = DeleteObject(HGDIOBJ(bmp.0));
+    let _ = DeleteDC(hdc);
+    let _ = EndPaint(edit, &ps);
 }
 
 /// 상단바·거터·에디터 컨트롤을 생성한다.

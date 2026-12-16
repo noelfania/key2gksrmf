@@ -116,9 +116,30 @@ expect: 가|다
 
 # ---------- Ctrl+Backspace ----------
 
-[Ctrl+BS 조합 중이면 키 단위 되돌림]
+[Ctrl+BS 조합 중이면 확정 후 단어 삭제]
+start: 가 |
 keys: gksrmf{Ctrl+BS}
-expect: 한그|
+expect: 가 |
+
+[Ctrl+BS 줄 맨 앞이면 줄바꿈만 삭제]
+start: 가나\n|다
+keys: {Ctrl+BS}
+expect: 가나|다
+
+[Ctrl+BS 빈 줄은 줄바꿈 하나만 삭제]
+start: 가\n\n|
+keys: {Ctrl+BS}
+expect: 가\n|
+
+[Ctrl+BS 줄 앞 공백은 공백만 삭제]
+start: 가\n   |
+keys: {Ctrl+BS}
+expect: 가\n|
+
+[Ctrl+BS 연속 구두점은 한꺼번에]
+start: 와!!!|
+keys: {Ctrl+BS}
+expect: 와|
 
 [Ctrl+BS 구두점 경계]
 start: 입력한다?|
@@ -134,6 +155,53 @@ expect: 입력한다? |
 start: 😀 한글|
 keys: {Ctrl+BS}
 expect: 😀 |
+
+# ---------- Home/End (Wrap돼도 실제 행 기준) ----------
+# wrap: N 은 RealEdit을 폭 Npx로 Wrap을 켜서 만든다. 실제로 꺾이지 않으면 케이스가 실패한다.
+
+[Home은 Wrap돼도 실제 행 시작으로]
+wrap: 80
+start: 첫 줄\n가나다 라마바 사아자 차카타 파하|
+keys: {Home}
+expect: 첫 줄\n|가나다 라마바 사아자 차카타 파하
+
+[Shift+Home은 Wrap돼도 실제 행 시작까지 선택]
+wrap: 80
+start: 첫 줄\n가나다 라마바 사아자 차카타 파하|
+keys: {Shift+Home}
+expect: 첫 줄\n[가나다 라마바 사아자 차카타 파하]
+
+[End는 Wrap돼도 실제 행 끝으로]
+wrap: 80
+start: 첫 줄\n|가나다 라마바 사아자 차카타 파하\n끝
+keys: {End}
+expect: 첫 줄\n가나다 라마바 사아자 차카타 파하|\n끝
+
+[Shift+End는 Wrap돼도 실제 행 끝까지 선택]
+wrap: 80
+start: 첫 줄\n|가나다 라마바 사아자 차카타 파하\n끝
+keys: {Shift+End}
+expect: 첫 줄\n[가나다 라마바 사아자 차카타 파하]\n끝
+
+[Home 후 입력은 실제 행 시작에 들어감]
+wrap: 80
+start: 가나다 라마바 사아자 차카타 파하|
+keys: {Home}rk
+expect: 가|가나다 라마바 사아자 차카타 파하
+
+# ---------- 붙여넣기 개행 (LF·CR → CRLF) ----------
+
+[LF 개행 글 붙여넣기]
+keys: rk{Paste:a\nb\nc}
+expect: 가a\nb\nc|
+
+[CR 개행 글 붙여넣기]
+keys: {Paste:a\rb}
+expect: a\nb|
+
+[CRLF·LF 섞인 글 붙여넣기]
+keys: {Paste:a\r\nb\nc}
+expect: a\nb\nc|
 
 # ---------- Alt ----------
 

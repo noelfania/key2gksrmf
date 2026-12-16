@@ -6,6 +6,8 @@ use crate::hangul_engine::HangulComposer;
 pub const VK_BACK: u32 = 0x08;
 pub const VK_SHIFT: u32 = 0x10;
 pub const VK_CONTROL: u32 = 0x11;
+pub const VK_END: u32 = 0x23;
+pub const VK_HOME: u32 = 0x24;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputMode {
@@ -19,6 +21,32 @@ pub trait TextBuffer {
     fn selection(&self) -> (u32, u32);
     fn set_selection(&mut self, start: u32, end: u32);
     fn replace_selection(&mut self, text: &str);
+    /// 선택 영역에서 캐럿이 있는 끝 (Shift 선택을 늘릴 때 움직이는 쪽)
+    fn caret(&self) -> u32 {
+        self.selection().1
+    }
+    /// 캐럿이 화면에 보이도록 스크롤한다
+    fn scroll_caret(&mut self) {}
+}
+
+/// 붙여넣을 글의 개행을 EDIT가 줄바꿈으로 보여 주는 CRLF로 맞춘다.
+/// 홀로 있는 CR·LF와 유니코드 줄·문단 구분자(U+2028·U+2029)도 CRLF로 바꾼다.
+pub fn normalize_newlines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + text.len() / 16);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push_str("\r\n");
+            }
+            '\n' | '\u{2028}' | '\u{2029}' => out.push_str("\r\n"),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -74,14 +102,46 @@ fn is_punctuation_boundary(ch: char) -> bool {
     is_word_boundary(ch) && !ch.is_whitespace()
 }
 
+fn is_line_break(ch: char) -> bool {
+    ch == '\n' || ch == '\r'
+}
+
+/// Ctrl+Backspace가 지울 범위의 시작 문자 인덱스. 일반 에디터(메모장·VS Code)와 같게 동작한다.
+/// - 바로 앞이 줄바꿈이면 줄바꿈(`\r\n`)만 지운다.
+/// - 가로 공백을 건너뛴 뒤 줄 시작에 닿으면 공백만 지운다.
+/// - 구두점은 연속된 묶음을 한꺼번에, 그 외에는 단어 하나를 지운다.
 pub fn find_ctrl_backspace_delete_from(chars: &[char], cursor: usize) -> usize {
     let mut delete_from = cursor.min(chars.len());
+    if delete_from == 0 {
+        return 0;
+    }
 
-    while delete_from > 0 && chars[delete_from - 1].is_whitespace() {
+    if chars[delete_from - 1] == '\n' {
+        delete_from -= 1;
+        if delete_from > 0 && chars[delete_from - 1] == '\r' {
+            delete_from -= 1;
+        }
+        return delete_from;
+    }
+
+    let whitespace_end = delete_from;
+    while delete_from > 0
+        && chars[delete_from - 1].is_whitespace()
+        && !is_line_break(chars[delete_from - 1])
+    {
         delete_from -= 1;
     }
+    if delete_from < whitespace_end
+        && (delete_from == 0 || is_line_break(chars[delete_from - 1]))
+    {
+        return delete_from;
+    }
+
     if delete_from > 0 && is_punctuation_boundary(chars[delete_from - 1]) {
-        return delete_from - 1;
+        while delete_from > 0 && is_punctuation_boundary(chars[delete_from - 1]) {
+            delete_from -= 1;
+        }
+        return delete_from;
     }
     while delete_from > 0 && !is_word_boundary(chars[delete_from - 1]) {
         delete_from -= 1;
@@ -211,10 +271,8 @@ impl InputController {
     }
 
     fn ctrl_backspace<B: TextBuffer>(&mut self, buf: &mut B) {
-        if self.composer.has_pending() {
-            self.backspace_composition(buf);
-            return;
-        }
+        // 일반 에디터처럼 조합 중인 글자를 확정한 뒤 그 글자를 포함한 단어를 지운다
+        self.commit();
 
         let (start, end) = buf.selection();
         if start != end {
@@ -235,6 +293,40 @@ impl InputController {
         buf.set_selection(from, cursor as u32);
         buf.replace_selection("");
         buf.set_selection(from, from);
+    }
+
+    /// 붙여넣기: 조합을 확정한 뒤 개행을 CRLF로 맞춰 넣는다.
+    pub fn paste<B: TextBuffer>(&mut self, buf: &mut B, text: &str) {
+        self.commit();
+        buf.replace_selection(&normalize_newlines(text));
+    }
+
+    /// Home/End(+Shift): Wrap으로 꺾여 있어도 실제 행(개행 기준) 시작/끝으로 간다.
+    fn home_end<B: TextBuffer>(&mut self, buf: &mut B, end: bool, shift: bool) {
+        self.commit();
+        let text = buf.text_utf16();
+        let (start, sel_end) = buf.selection();
+        let caret = buf.caret().min(text.len() as u32);
+        let target = if end {
+            let from = caret as usize;
+            text[from..]
+                .iter()
+                .position(|&c| c == '\r' as u16 || c == '\n' as u16)
+                .map_or(text.len(), |p| from + p)
+        } else {
+            text[..caret as usize]
+                .iter()
+                .rposition(|&c| c == '\n' as u16)
+                .map_or(0, |p| p + 1)
+        } as u32;
+        if shift {
+            // 기준점은 선택이 없으면 캐럿, 있으면 캐럿이 아닌 쪽 끝
+            let anchor = if caret == start { sel_end } else { start };
+            buf.set_selection(anchor, target);
+        } else {
+            buf.set_selection(target, target);
+        }
+        buf.scroll_caret();
     }
 
     /// WM_KEYDOWN/WM_SYSKEYDOWN 처리. F1·Alt+Z 같은 창 단위 단축키는 호출 전에 처리한다.
@@ -267,6 +359,11 @@ impl InputController {
         if ev.ctrl {
             self.commit();
             return KeyResult::PassThrough;
+        }
+
+        if key == VK_HOME || key == VK_END {
+            self.home_end(buf, key == VK_END, ev.shift);
+            return KeyResult::Handled;
         }
 
         if key == VK_BACK {

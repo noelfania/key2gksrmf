@@ -34,6 +34,8 @@ struct Case {
     start: String,
     keys: String,
     expect: String,
+    /// RealEdit을 이 폭(px)으로 Wrap을 켜서 만든다 (MemBuffer는 Wrap이 없어 무시)
+    wrap: Option<i32>,
 }
 
 fn field_value(line: &str, key: &str) -> Option<String> {
@@ -57,6 +59,7 @@ fn parse_cases(src: &str) -> Vec<Case> {
                 start: "|".to_string(),
                 keys: String::new(),
                 expect: String::new(),
+                wrap: None,
             });
             continue;
         }
@@ -69,6 +72,8 @@ fn parse_cases(src: &str) -> Vec<Case> {
             case.keys = v;
         } else if let Some(v) = field_value(line, "expect") {
             case.expect = v;
+        } else if let Some(v) = field_value(line, "wrap") {
+            case.wrap = Some(v.trim().parse().expect("wrap: 폭(px)은 정수"));
         } else {
             panic!("editor_cases.txt:{}: 알 수 없는 줄: {line}", idx + 1);
         }
@@ -107,7 +112,16 @@ fn named_token(name: &str) -> Token {
         return Token::Click(n.parse().expect("Click:N 의 N은 UTF-16 위치"));
     }
     if let Some(text) = name.strip_prefix("Paste:") {
-        return Token::Paste(text.to_string());
+        // 붙여넣을 글 안의 \n은 LF, \r은 CR (웹에서 복사한 글의 개행 재현용)
+        return Token::Paste(text.replace("\\n", "\n").replace("\\r", "\r"));
+    }
+    if let Some(rest) = name.strip_prefix("Shift+") {
+        let vk = match rest {
+            "Home" => VK_HOME,
+            "End" => VK_END,
+            _ => panic!("알 수 없는 Shift 키 토큰: {{{name}}}"),
+        };
+        return Token::Key(KeyEvent { vk, shift: true, ..Default::default() }, None);
     }
     if let Some(rest) = name.strip_prefix("Ctrl+") {
         let (vk, ch) = if rest == "BS" {
@@ -244,8 +258,9 @@ trait SimBuffer: TextBuffer {
     fn load(&mut self, text: &[u16], sel: (u32, u32));
     fn key_default(&mut self, vk: u32);
     fn char_default(&mut self, ch: u16);
-    fn paste(&mut self, text: &str) {
-        self.replace_selection(text);
+    /// Wrap으로 꺾인 시각행이 있는지 (Wrap이 없는 버퍼는 None)
+    fn has_wrapped_line(&self) -> Option<bool> {
+        None
     }
 }
 
@@ -311,13 +326,18 @@ impl TextBuffer for MemBuffer {
         self.text.clone()
     }
 
+    /// 실제 EDIT의 EM_GETSEL처럼 (작은 쪽, 큰 쪽)으로 돌려준다. `sel`은 (기준점, 캐럿) 순서로 보관한다.
     fn selection(&self) -> (u32, u32) {
-        self.sel
+        (self.sel.0.min(self.sel.1), self.sel.0.max(self.sel.1))
     }
 
     fn set_selection(&mut self, start: u32, end: u32) {
         let len = self.len();
         self.sel = (start.min(len), end.min(len));
+    }
+
+    fn caret(&self) -> u32 {
+        self.sel.1
     }
 
     fn replace_selection(&mut self, text: &str) {
@@ -392,6 +412,11 @@ struct RealEdit {
 
 impl RealEdit {
     fn new() -> Self {
+        Self::with_wrap(None)
+    }
+
+    /// `wrap`이 있으면 그 폭(px)으로 Wrap을 켠 EDIT를 만든다.
+    fn with_wrap(wrap: Option<i32>) -> Self {
         unsafe {
             let hinstance: HINSTANCE = GetModuleHandleW(None).unwrap().into();
             let parent = CreateWindowExW(
@@ -409,8 +434,11 @@ impl RealEdit {
                 None,
             )
             .expect("테스트용 부모 창 생성 실패");
-            // 줄바꿈 없음: Home/End가 논리 행 기준으로 동작하도록
-            let edit = editor_window::create_edit_control(parent, hinstance, false, 600, 400);
+            // 기본은 줄바꿈 없음 (넓은 600px). Wrap 케이스는 좁은 폭으로 Wrap을 켠다
+            let edit = match wrap {
+                Some(width) => editor_window::create_edit_control(parent, hinstance, true, width, 400),
+                None => editor_window::create_edit_control(parent, hinstance, false, 600, 400),
+            };
             assert!(edit != HWND(0 as _), "테스트용 EDIT 생성 실패");
             RealEdit { parent, edit: EditBuffer(edit) }
         }
@@ -438,6 +466,12 @@ impl TextBuffer for RealEdit {
     fn replace_selection(&mut self, text: &str) {
         self.edit.replace_selection(text)
     }
+    fn caret(&self) -> u32 {
+        self.edit.caret()
+    }
+    fn scroll_caret(&mut self) {
+        self.edit.scroll_caret()
+    }
 }
 
 impl SimBuffer for RealEdit {
@@ -461,6 +495,13 @@ impl SimBuffer for RealEdit {
             SendMessageW(self.edit.0, WM_CHAR, WPARAM(ch as usize), LPARAM(0));
         }
     }
+
+    fn has_wrapped_line(&self) -> Option<bool> {
+        const EM_GETLINECOUNT: u32 = 0x00BA;
+        let visual = unsafe { SendMessageW(self.edit.0, EM_GETLINECOUNT, WPARAM(0), LPARAM(0)).0 };
+        let logical = self.text_utf16().iter().filter(|&&c| c == 0x0A).count() as isize + 1;
+        Some(visual > logical)
+    }
 }
 
 // ---------- 실행기 ----------
@@ -480,7 +521,8 @@ fn run_keys<S: SimBuffer>(buf: &mut S, ctrl: &mut InputController, tokens: &[Tok
                 if ctrl.handle_key(buf, ev) == KeyResult::PassThrough {
                     // Ctrl+V의 WM_CHAR(0x16)는 필터만 거치고 붙여넣기는 직접 수행
                     ctrl.filter_char(0x16);
-                    buf.paste(text);
+                    // 운영에서는 edit_proc가 WM_PASTE를 가로채 같은 InputController::paste를 부른다
+                    ctrl.paste(buf, text);
                 }
             }
             Token::Key(ev, ch) => {
@@ -501,18 +543,22 @@ fn run_keys<S: SimBuffer>(buf: &mut S, ctrl: &mut InputController, tokens: &[Tok
 fn run_case<S: SimBuffer>(buf: &mut S, case: &Case) -> String {
     let (text, sel) = parse_markup(&case.start);
     buf.load(&text, sel);
+    // Wrap 케이스인데 실제로 꺾인 행이 없으면 아무것도 검증하지 않게 되므로 실패로 처리
+    if case.wrap.is_some() && buf.has_wrapped_line() == Some(false) {
+        return format!("<wrap: {}px에서 꺾인 행이 없음, 글을 늘리거나 폭을 줄일 것>", case.wrap.unwrap());
+    }
     let mut ctrl = InputController::new();
     run_keys(buf, &mut ctrl, &parse_keys(&case.keys));
     let wide = buf.text_utf16();
     render_markup(&wide, buf.selection())
 }
 
-fn run_all<S: SimBuffer>(label: &str, mut make: impl FnMut() -> S) {
+fn run_all<S: SimBuffer>(label: &str, mut make: impl FnMut(&Case) -> S) {
     let cases = parse_cases(CASES);
     assert!(!cases.is_empty(), "editor_cases.txt에 케이스가 없음");
     let mut failures = Vec::new();
     for case in &cases {
-        let mut buf = make();
+        let mut buf = make(case);
         let actual = run_case(&mut buf, case);
         if actual != case.expect {
             failures.push(format!(
@@ -535,12 +581,12 @@ fn run_all<S: SimBuffer>(label: &str, mut make: impl FnMut() -> S) {
 
 #[test]
 fn editor_cases_mem_buffer() {
-    run_all("MemBuffer", MemBuffer::default);
+    run_all("MemBuffer", |_| MemBuffer::default());
 }
 
 #[test]
 fn editor_cases_real_edit() {
-    run_all("RealEdit", RealEdit::new);
+    run_all("RealEdit", |case| RealEdit::with_wrap(case.wrap));
 }
 
 /// EDIT 기본 입력 한도(32,767자)를 넘는 문서에서도 계속 입력할 수 있어야 한다.
@@ -554,6 +600,38 @@ fn real_edit_accepts_text_beyond_default_limit() {
     let text = buf.text_utf16();
     assert_eq!(text.len(), 40_002, "긴 문서 끝에 입력이 막힘");
     assert_eq!(String::from_utf16_lossy(&text[40_000..]), "가b");
+}
+
+/// 탭 한 칸이 공백 4개와 같은 너비여야 한다 (운영과 같은 Pretendard, 여러 DPI 크기).
+#[test]
+fn real_edit_tab_matches_four_spaces() {
+    const EM_POSFROMCHAR: u32 = 0x00D6;
+    for dpi in [96u32, 120, 144, 192] {
+        let font = unsafe { crate::font_manager::load_embedded_font(dpi) }
+            .expect("내장 폰트 로드 실패");
+        let mut buf = RealEdit::new();
+        let edit = buf.edit.0;
+        let x_of = |index: usize| unsafe {
+            let pos = SendMessageW(edit, EM_POSFROMCHAR, WPARAM(index), LPARAM(0)).0;
+            (pos & 0xFFFF) as i16 as i32
+        };
+        unsafe {
+            crate::font_manager::apply_font_to_control(edit, font.hfont());
+            editor_window::apply_tab_width(edit);
+        }
+        // 1행 "\tX", 2행 "    X": 두 X의 x 좌표가 같아야 한다
+        let text: Vec<u16> = "\tX\r\n    X".encode_utf16().collect();
+        buf.load(&text, (0, 0));
+        let after_tab = x_of(1);
+        let after_spaces = x_of(4 + 4);
+        let line_start = x_of(0);
+        drop(buf);
+        unsafe { crate::font_manager::cleanup_embedded_font(font) };
+        assert!(
+            (after_tab - after_spaces).abs() <= 1,
+            "DPI {dpi}: 탭 뒤 x={after_tab}, 공백 4개 뒤 x={after_spaces} (행 시작 x={line_start})"
+        );
+    }
 }
 
 #[test]
@@ -596,4 +674,29 @@ fn test_ctrl_backspace_whitespace_boundary() {
     let chars: Vec<char> = "hello   world".chars().collect();
     let cursor = chars.len();
     assert_eq!(find_ctrl_backspace_delete_from(&chars, cursor), "hello   ".chars().count());
+}
+
+#[test]
+fn test_normalize_newlines() {
+    assert_eq!(normalize_newlines("a\nb"), "a\r\nb");
+    assert_eq!(normalize_newlines("a\rb"), "a\r\nb");
+    assert_eq!(normalize_newlines("a\r\nb"), "a\r\nb");
+    assert_eq!(normalize_newlines("a\n\nb"), "a\r\n\r\nb");
+    assert_eq!(normalize_newlines("a\r\r\nb"), "a\r\n\r\nb");
+    assert_eq!(normalize_newlines("a\u{2028}b\u{2029}c"), "a\r\nb\r\nc");
+    assert_eq!(normalize_newlines("한글\t😀"), "한글\t😀");
+}
+
+#[test]
+fn test_ctrl_backspace_line_break_only() {
+    let chars: Vec<char> = "가나\r\n".chars().collect();
+    let cursor = chars.len();
+    assert_eq!(find_ctrl_backspace_delete_from(&chars, cursor), "가나".chars().count());
+}
+
+#[test]
+fn test_ctrl_backspace_punctuation_run() {
+    let chars: Vec<char> = "와!!!".chars().collect();
+    let cursor = chars.len();
+    assert_eq!(find_ctrl_backspace_delete_from(&chars, cursor), "와".chars().count());
 }
