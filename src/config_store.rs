@@ -39,6 +39,14 @@ fn default_word_wrap() -> bool {
     true
 }
 
+fn default_pen_color() -> String {
+    "#000000".to_string()
+}
+
+fn default_pen_width() -> u8 {
+    4
+}
+
 pub const DEFAULT_GUTTER_BACKGROUND: &str = "#F3F3F3";
 pub const DEFAULT_LINE_NUMBER: &str = "#8A8A8A";
 pub const DEFAULT_STATUS_BAR: &str = "#F3F3F3";
@@ -151,6 +159,14 @@ pub fn parse_hex_color(s: &str) -> Option<u32> {
 /// 창 투명도 상한(%). 불투명도 20%까지만 내려간다.
 pub const MAX_TRANSPARENCY: u8 = 80;
 
+/// COLORREF 값(0x00BBGGRR)을 "#RRGGBB"로 바꾼다. `parse_hex_color`의 반대.
+pub fn format_hex_color(color: u32) -> String {
+    format!("#{:02X}{:02X}{:02X}", color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF)
+}
+
+/// 펜 굵기 상한 (96 DPI 기준 px)
+const MAX_PEN_WIDTH: u8 = 40;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
@@ -170,6 +186,12 @@ pub struct AppConfig {
     /// 개행을 `↵`로 표시
     #[serde(default)]
     pub show_newlines: bool,
+    /// 그림판 펜 색 ("#RRGGBB")
+    #[serde(default = "default_pen_color")]
+    pub pen_color: String,
+    /// 그림판 펜 굵기 (96 DPI 기준 px)
+    #[serde(default = "default_pen_width")]
+    pub pen_width: u8,
     #[serde(default)]
     pub colors: ColorConfig,
     #[serde(default)]
@@ -188,6 +210,8 @@ impl Default for AppConfig {
             transparency: 0,
             show_tabs: false,
             show_newlines: false,
+            pen_color: default_pen_color(),
+            pen_width: default_pen_width(),
             colors: ColorConfig::default(),
             colors_dark: DarkColorConfig::default(),
             window: WindowSize::default(),
@@ -220,6 +244,7 @@ pub fn load() -> AppConfig {
     match serde_json::from_str::<AppConfig>(&text) {
         Ok(mut cfg) => {
             cfg.transparency = cfg.transparency.min(MAX_TRANSPARENCY);
+            cfg.pen_width = cfg.pen_width.clamp(1, MAX_PEN_WIDTH);
             // 구버전 `"colors": {}` 등 누락 키를 기본 HEX로 채우고 저장
             let before = cfg.colors.clone();
             cfg.colors.fill_defaults();
@@ -270,6 +295,18 @@ mod tests {
         assert_eq!(parse_hex_color("#GGGGGG"), None);
         assert_eq!(parse_hex_color("#FFFFFF00"), None);
         assert_eq!(parse_hex_color("white"), None);
+    }
+
+    #[test]
+    fn test_format_hex_color_round_trips() {
+        assert_eq!(format_hex_color(0x0000_00FF), "#FF0000");
+        assert_eq!(parse_hex_color(&format_hex_color(0x00C2_7119)), Some(0x00C2_7119));
+    }
+
+    #[test]
+    fn test_pen_defaults_for_older_config() {
+        let cfg: AppConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!((cfg.pen_color.as_str(), cfg.pen_width), ("#000000", 4));
     }
 
     #[test]

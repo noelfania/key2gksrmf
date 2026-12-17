@@ -30,6 +30,7 @@ use windows::{
 };
 
 use crate::app_info;
+use crate::canvas_window::Tool;
 use crate::config_store::{self, AppConfig};
 use crate::input_controller::TextBuffer;
 
@@ -41,6 +42,14 @@ pub const IDC_GUTTER_LINE: u32 = 2005;
 pub const IDC_OPACITY_BUTTON: u32 = 2006;
 pub const IDC_SHOW_TABS: u32 = 2007;
 pub const IDC_SHOW_NEWLINES: u32 = 2008;
+pub const IDC_DRAW_MODE: u32 = 2009;
+pub const IDC_PEN: u32 = 2010;
+pub const IDC_ERASER: u32 = 2011;
+pub const IDC_PEN_STYLE: u32 = 2012;
+pub const IDC_COPY_IMAGE: u32 = 2013;
+pub const IDC_SAVE_IMAGE: u32 = 2014;
+// 커서 상수 IDC_HAND와 겹치지 않게 이름을 달리한다
+pub const IDC_HAND_TOOL: u32 = 2015;
 
 // ---------- DPI 배율 (치수는 모두 96 DPI 기준 값) ----------
 
@@ -75,9 +84,11 @@ pub unsafe fn gutter_width() -> i32 {
 
 /// 상단바 컨트롤이 겹치지 않는 최소 클라이언트 폭 (배지는 숨겨진 상태 기준).
 pub unsafe fn min_client_width() -> i32 {
-    // 한/A 세그먼트 + 버튼 5개(탭·개행·Wrap·투명도·항상 위)
-    let toolbar = TB_MARGIN + SEG_CELL_W * 2 + 16 + (BTN_W + BTN_GAP) * 4 + BTN_W + TB_MARGIN;
-    px(toolbar.max(240))
+    // 한/A 세그먼트 + 버튼 6개(탭·개행·Wrap·그림판·투명도·항상 위)
+    let text_mode = TB_MARGIN + SEG_CELL_W * 2 + 16 + (BTN_W + BTN_GAP) * 5 + BTN_W + TB_MARGIN;
+    // 왼쪽 그리기 버튼 6개 + 오른쪽 공용 버튼 3개(그림판·투명도·항상 위)
+    let drawing_mode = TB_MARGIN + (BTN_W + BTN_GAP) * 6 + 16 + (BTN_W + BTN_GAP) * 2 + BTN_W + TB_MARGIN;
+    px(text_mode.max(drawing_mode))
 }
 
 /// 에디터·상단바가 쓸 수 있는 최소 클라이언트 높이.
@@ -186,7 +197,7 @@ static mut G_GUTTER_CLICK_LINE: i32 = -1;
 
 // ---------- 색상 테마 ----------
 
-const fn rgb(hex: u32) -> COLORREF {
+pub const fn rgb(hex: u32) -> COLORREF {
     // 0xRRGGBB → COLORREF(0x00BBGGRR)
     COLORREF(((hex & 0xFF) << 16) | (hex & 0xFF00) | ((hex >> 16) & 0xFF))
 }
@@ -200,7 +211,7 @@ fn blend(a: COLORREF, b: COLORREF, t: f32) -> COLORREF {
     COLORREF(ch(0) | ch(8) | ch(16))
 }
 
-fn argb(c: COLORREF) -> u32 {
+pub fn argb(c: COLORREF) -> u32 {
     let r = c.0 & 0xFF;
     let g = (c.0 >> 8) & 0xFF;
     let b = (c.0 >> 16) & 0xFF;
@@ -214,14 +225,14 @@ pub struct Theme {
     pub line_number: COLORREF,
     pub line_number_current: COLORREF,
     pub editor_bg: COLORREF,
-    accent: COLORREF,
+    pub accent: COLORREF,
     on_accent: COLORREF,
     accent_soft: COLORREF,
     accent_soft_hover: COLORREF,
     segment_bg: COLORREF,
     hover: COLORREF,
     pressed: COLORREF,
-    badge_border: COLORREF,
+    pub badge_border: COLORREF,
     gutter_brush: HBRUSH,
     toolbar_brush: HBRUSH,
     editor_brush: HBRUSH,
@@ -365,6 +376,12 @@ const GLYPH_WRAP: &str = "\u{E751}";
 const GLYPH_PIN: &str = "\u{E718}";
 const GLYPH_PINNED: &str = "\u{E840}";
 const GLYPH_OPACITY: &str = "\u{E793}";
+const GLYPH_DRAW: &str = "\u{E771}";
+const GLYPH_PEN: &str = "\u{E76D}";
+const GLYPH_ERASER: &str = "\u{E75C}";
+const GLYPH_HAND: &str = "\u{F271}";
+const GLYPH_COPY: &str = "\u{E8C8}";
+const GLYPH_SAVE: &str = "\u{E74E}";
 // 탭·개행 표시 기호 (상단바 버튼과 에디터 표시에 같이 쓴다, Segoe UI Symbol)
 const MARK_TAB: &str = "→";
 const MARK_NEWLINE: &str = "↵";
@@ -377,40 +394,55 @@ enum Part {
     Tabs,
     Newlines,
     Wrap,
+    Draw,
     Opacity,
     Pin,
+    Pen,
+    Eraser,
+    Hand,
+    PenStyle,
+    Copy,
+    Save,
 }
 
-const ALL_PARTS: [Part; 8] = [
+const ALL_PARTS: [Part; 15] = [
     Part::Han,
     Part::Eng,
     Part::ModeBadge,
     Part::Tabs,
     Part::Newlines,
     Part::Wrap,
+    Part::Draw,
     Part::Opacity,
     Part::Pin,
+    Part::Pen,
+    Part::Eraser,
+    Part::Hand,
+    Part::PenStyle,
+    Part::Copy,
+    Part::Save,
 ];
 
 struct ToolbarState {
-    han: bool,
-    tabs: bool,
-    newlines: bool,
-    wrap: bool,
-    topmost: bool,
-    transparency: u8,
+    flags: ToolbarFlags,
     hover: Option<Part>,
     pressed: Option<Part>,
     tracking_leave: bool,
 }
 
 static mut G_TOOLBAR: ToolbarState = ToolbarState {
-    han: true,
-    tabs: false,
-    newlines: false,
-    wrap: true,
-    topmost: false,
-    transparency: 0,
+    flags: ToolbarFlags {
+        han: true,
+        tabs: false,
+        newlines: false,
+        wrap: true,
+        topmost: false,
+        transparency: 0,
+        drawing: false,
+        tool: Tool::Pen,
+        pen_color: rgb(0x000000),
+        pen_width: 1,
+    },
     hover: None,
     pressed: None,
     tracking_leave: false,
@@ -500,6 +532,8 @@ pub unsafe fn refresh_toolbar_fonts() {
 }
 
 struct ToolbarLayout {
+    /// 그림판 모드면 글 입력용 버튼 대신 그리기 버튼을 보여 준다
+    drawing: bool,
     segment: RECT,
     han: RECT,
     eng: RECT,
@@ -508,12 +542,24 @@ struct ToolbarLayout {
     newlines: RECT,
     wrap: RECT,
     wrap_badge: Option<RECT>,
+    draw: RECT,
     opacity: RECT,
     pin: RECT,
+    /// 펜·지우개·손·색/굵기·복사·저장
+    tools: [RECT; 6],
 }
 
 impl ToolbarLayout {
+    /// 현재 모드에서 보이지 않는 버튼은 None.
     fn rect(&self, part: Part) -> Option<RECT> {
+        let common = matches!(part, Part::Draw | Part::Opacity | Part::Pin);
+        let for_drawing = matches!(
+            part,
+            Part::Pen | Part::Eraser | Part::Hand | Part::PenStyle | Part::Copy | Part::Save
+        );
+        if !common && for_drawing != self.drawing {
+            return None;
+        }
         match part {
             Part::Han => Some(self.han),
             Part::Eng => Some(self.eng),
@@ -521,8 +567,15 @@ impl ToolbarLayout {
             Part::Tabs => Some(self.tabs),
             Part::Newlines => Some(self.newlines),
             Part::Wrap => Some(self.wrap),
+            Part::Draw => Some(self.draw),
             Part::Opacity => Some(self.opacity),
             Part::Pin => Some(self.pin),
+            Part::Pen => Some(self.tools[0]),
+            Part::Eraser => Some(self.tools[1]),
+            Part::Hand => Some(self.tools[2]),
+            Part::PenStyle => Some(self.tools[3]),
+            Part::Copy => Some(self.tools[4]),
+            Part::Save => Some(self.tools[5]),
         }
     }
 }
@@ -549,17 +602,21 @@ unsafe fn toolbar_layout(width: i32) -> ToolbarLayout {
     let wrap_full_w = btn_w + wrap_badge_w + px(4);
     // 배지까지 모두 들어갈 폭이 아니면 배지를 숨긴다
     let needed = margin * 2 + cell_w * 2 + px(BADGE_GAP) + mode_badge_w + px(16)
-        + wrap_full_w + (px(BTN_GAP) + btn_w) * 4;
+        + wrap_full_w + (px(BTN_GAP) + btn_w) * 5;
     let show_badges = width >= needed;
 
     let pin = rect_xywh(width - margin - btn_w, y, btn_w, ctrl_h);
     let wrap_w = if show_badges { wrap_full_w } else { btn_w };
     let opacity = rect_xywh(pin.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
-    let wrap = rect_xywh(opacity.left - px(BTN_GAP) - wrap_w, y, wrap_w, ctrl_h);
+    let draw = rect_xywh(opacity.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
+    let wrap = rect_xywh(draw.left - px(BTN_GAP) - wrap_w, y, wrap_w, ctrl_h);
     let newlines = rect_xywh(wrap.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
     let tabs = rect_xywh(newlines.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
 
+    let tool = |i: i32| rect_xywh(margin + (btn_w + px(BTN_GAP)) * i, y, btn_w, ctrl_h);
+
     ToolbarLayout {
+        drawing: G_TOOLBAR.flags.drawing,
         segment,
         han: rect_xywh(segment.left, y, cell_w, ctrl_h),
         eng: rect_xywh(segment.left + cell_w, y, cell_w, ctrl_h),
@@ -570,8 +627,10 @@ unsafe fn toolbar_layout(width: i32) -> ToolbarLayout {
         wrap,
         wrap_badge: show_badges
             .then(|| rect_xywh(wrap.left + btn_w - px(2), badge_y, wrap_badge_w, badge_h)),
+        draw,
         opacity,
         pin,
+        tools: [tool(0), tool(1), tool(2), tool(3), tool(4), tool(5)],
     }
 }
 
@@ -590,6 +649,7 @@ unsafe fn hit_test(hwnd: HWND, x: i32, y: i32) -> Option<Part> {
 }
 
 /// 상단바 버튼들의 켜짐 상태
+#[derive(Clone, Copy)]
 pub struct ToolbarFlags {
     pub han: bool,
     pub tabs: bool,
@@ -597,21 +657,30 @@ pub struct ToolbarFlags {
     pub wrap: bool,
     pub topmost: bool,
     pub transparency: u8,
+    /// 그림판 모드
+    pub drawing: bool,
+    /// 그림판에서 고른 도구
+    pub tool: Tool,
+    pub pen_color: COLORREF,
+    /// 펜 굵기 (96 DPI 기준 px)
+    pub pen_width: u8,
 }
 
-/// 모드·탭/개행 표시·Wrap·항상 위·투명도 상태를 상단바에 반영한다.
+/// 버튼들의 상태를 상단바에 반영한다.
 pub unsafe fn toolbar_set_state(flags: ToolbarFlags) {
-    let ToolbarFlags { han, tabs, newlines, wrap, topmost, transparency } = flags;
-    G_TOOLBAR.han = han;
-    G_TOOLBAR.tabs = tabs;
-    G_TOOLBAR.newlines = newlines;
-    G_TOOLBAR.wrap = wrap;
-    G_TOOLBAR.topmost = topmost;
-    if G_TOOLBAR.transparency != transparency {
-        G_TOOLBAR.transparency = transparency;
+    let old = std::mem::replace(&mut G_TOOLBAR.flags, flags);
+    if old.transparency != flags.transparency {
         update_tooltip_text(Part::Opacity);
     }
+    if old.drawing != flags.drawing {
+        update_tooltip_text(Part::Draw);
+    }
     if G_TOOLBAR_HWND != HWND(0 as _) {
+        if old.drawing != flags.drawing {
+            // 보이는 버튼이 바뀌므로 툴팁 영역도 다시 맞춘다
+            G_TOOLBAR.hover = None;
+            update_tooltip_rects(G_TOOLBAR_HWND);
+        }
         let _ = InvalidateRect(G_TOOLBAR_HWND, None, false);
     }
 }
@@ -621,7 +690,7 @@ unsafe fn part_command(part: Part) -> u32 {
         Part::Han => IDC_MODE_HAN,
         Part::Eng => IDC_MODE_ENG,
         Part::ModeBadge => {
-            if G_TOOLBAR.han {
+            if G_TOOLBAR.flags.han {
                 IDC_MODE_ENG
             } else {
                 IDC_MODE_HAN
@@ -630,8 +699,15 @@ unsafe fn part_command(part: Part) -> u32 {
         Part::Tabs => IDC_SHOW_TABS,
         Part::Newlines => IDC_SHOW_NEWLINES,
         Part::Wrap => IDC_WORD_WRAP_CHECK,
+        Part::Draw => IDC_DRAW_MODE,
         Part::Opacity => IDC_OPACITY_BUTTON,
         Part::Pin => IDC_ALWAYS_ON_TOP_CHECK,
+        Part::Pen => IDC_PEN,
+        Part::Eraser => IDC_ERASER,
+        Part::Hand => IDC_HAND_TOOL,
+        Part::PenStyle => IDC_PEN_STYLE,
+        Part::Copy => IDC_COPY_IMAGE,
+        Part::Save => IDC_SAVE_IMAGE,
     }
 }
 
@@ -757,7 +833,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
 
 // --- GDI+ 둥근 사각형 (안티앨리어싱) ---
 
-unsafe fn fill_round_rect(g: *mut GpGraphics, r: RECT, radius: f32, color: COLORREF) {
+pub unsafe fn fill_round_rect(g: *mut GpGraphics, r: RECT, radius: f32, color: COLORREF) {
     let mut path: *mut GpPath = std::ptr::null_mut();
     if GdipCreatePath(FillModeAlternate, &mut path) != Status(0) {
         return;
@@ -771,7 +847,7 @@ unsafe fn fill_round_rect(g: *mut GpGraphics, r: RECT, radius: f32, color: COLOR
     GdipDeletePath(path);
 }
 
-unsafe fn stroke_round_rect(g: *mut GpGraphics, r: RECT, radius: f32, color: COLORREF) {
+pub unsafe fn stroke_round_rect(g: *mut GpGraphics, r: RECT, radius: f32, color: COLORREF) {
     let mut path: *mut GpPath = std::ptr::null_mut();
     if GdipCreatePath(FillModeAlternate, &mut path) != Status(0) {
         return;
@@ -802,6 +878,11 @@ unsafe fn add_round_rect(path: *mut GpPath, x: f32, y: f32, w: f32, h: f32, radi
     GdipClosePathFigure(path);
 }
 
+/// `r` 가운데에 놓인 한 변 `size`의 정사각형
+pub fn centered_square(r: RECT, size: i32) -> RECT {
+    rect_xywh((r.left + r.right - size) / 2, (r.top + r.bottom - size) / 2, size, size)
+}
+
 fn inset(r: RECT, d: i32) -> RECT {
     RECT { left: r.left + d, top: r.top + d, right: r.right - d, bottom: r.bottom - d }
 }
@@ -828,6 +909,7 @@ unsafe fn paint_toolbar(hwnd: HWND) {
 
     let t = theme();
     let st = &G_TOOLBAR;
+    let flags = &st.flags;
     let layout = toolbar_layout(w);
 
     FillRect(hdc, &client, t.toolbar_brush);
@@ -844,9 +926,12 @@ unsafe fn paint_toolbar(hwnd: HWND) {
         GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
 
         // 한/A 세그먼트: 바탕 + 선택 칸
-        fill_round_rect(g, layout.segment, px(SEG_RADIUS as i32) as f32, t.segment_bg);
-        for (part, selected) in [(Part::Han, st.han), (Part::Eng, !st.han)] {
-            let cell = inset(layout.rect(part).unwrap(), px(SEG_INSET));
+        if !layout.drawing {
+            fill_round_rect(g, layout.segment, px(SEG_RADIUS as i32) as f32, t.segment_bg);
+        }
+        for (part, selected) in [(Part::Han, flags.han), (Part::Eng, !flags.han)] {
+            let Some(cell) = layout.rect(part) else { continue };
+            let cell = inset(cell, px(SEG_INSET));
             let radius = (px(SEG_RADIUS as i32) - px(SEG_INSET)) as f32;
             if selected {
                 fill_round_rect(g, cell, radius, t.accent);
@@ -857,16 +942,23 @@ unsafe fn paint_toolbar(hwnd: HWND) {
             }
         }
 
-        // 탭·개행 표시·Wrap·투명도·항상 위 토글 버튼
-        let toggles = [
-            (Part::Tabs, st.tabs),
-            (Part::Newlines, st.newlines),
-            (Part::Wrap, st.wrap),
-            (Part::Opacity, st.transparency > 0),
-            (Part::Pin, st.topmost),
+        // 버튼 바탕 (켜짐·눌림·hover)
+        let buttons = [
+            (Part::Tabs, flags.tabs),
+            (Part::Newlines, flags.newlines),
+            (Part::Wrap, flags.wrap),
+            (Part::Draw, flags.drawing),
+            (Part::Opacity, flags.transparency > 0),
+            (Part::Pin, flags.topmost),
+            (Part::Pen, flags.tool == Tool::Pen),
+            (Part::Eraser, flags.tool == Tool::Eraser),
+            (Part::Hand, flags.tool == Tool::Hand),
+            (Part::PenStyle, false),
+            (Part::Copy, false),
+            (Part::Save, false),
         ];
-        for (part, on) in toggles {
-            let r = layout.rect(part).unwrap();
+        for (part, on) in buttons {
+            let Some(r) = layout.rect(part) else { continue };
             let radius = px(BTN_RADIUS as i32) as f32;
             let fill = match (on, is_pressed(part), is_hover(part)) {
                 (true, true, _) => Some(t.accent_soft),
@@ -881,15 +973,23 @@ unsafe fn paint_toolbar(hwnd: HWND) {
             }
         }
 
+        // 색/굵기 버튼: 지금 펜으로 찍은 점 모양
+        if let Some(r) = layout.rect(Part::PenStyle) {
+            let size = px((flags.pen_width as i32).min(CTRL_H - 8));
+            let dot = centered_square(r, size);
+            fill_round_rect(g, dot, size as f32 / 2.0, flags.pen_color);
+            stroke_round_rect(g, centered_square(r, size + px(4)), size as f32 / 2.0 + px(2) as f32, t.badge_border);
+        }
+
         // 단축키 배지 테두리
         let badge_radius = px(BADGE_RADIUS as i32) as f32;
-        if let Some(r) = layout.mode_badge {
+        if let Some(r) = layout.rect(Part::ModeBadge) {
             if is_hover(Part::ModeBadge) {
                 fill_round_rect(g, r, badge_radius, t.hover);
             }
             stroke_round_rect(g, r, badge_radius, t.badge_border);
         }
-        if let Some(r) = layout.wrap_badge {
+        if let Some(r) = layout.wrap_badge.filter(|_| !layout.drawing) {
             stroke_round_rect(g, r, badge_radius, t.badge_border);
         }
 
@@ -899,26 +999,34 @@ unsafe fn paint_toolbar(hwnd: HWND) {
     // 글자 (GDI, ClearType)
     let _ = SetBkMode(hdc, TRANSPARENT);
     if let Some(fonts) = G_TB_FONTS.as_ref() {
-        let han_color = if st.han { t.on_accent } else { t.text };
-        let eng_color = if st.han { t.text } else { t.on_accent };
-        draw_text_centered(hdc, fonts.mode, "한", layout.han, han_color);
-        draw_text_centered(hdc, fonts.mode, "A", layout.eng, eng_color);
+        let on_off = |on: bool| if on { t.accent } else { t.text };
+        let icon = |glyph: &str, r: RECT, on: bool| draw_text_centered(hdc, fonts.icon, glyph, r, on_off(on));
 
-        draw_text_centered(hdc, fonts.symbol, MARK_TAB, layout.tabs, if st.tabs { t.accent } else { t.text });
-        let newlines_color = if st.newlines { t.accent } else { t.text };
-        draw_text_centered(hdc, fonts.symbol, MARK_NEWLINE, layout.newlines, newlines_color);
+        if layout.drawing {
+            let [pen, eraser, hand, _, copy, save] = layout.tools;
+            icon(GLYPH_PEN, pen, flags.tool == Tool::Pen);
+            icon(GLYPH_ERASER, eraser, flags.tool == Tool::Eraser);
+            icon(GLYPH_HAND, hand, flags.tool == Tool::Hand);
+            icon(GLYPH_COPY, copy, false);
+            icon(GLYPH_SAVE, save, false);
+        } else {
+            let han_color = if flags.han { t.on_accent } else { t.text };
+            let eng_color = if flags.han { t.text } else { t.on_accent };
+            draw_text_centered(hdc, fonts.mode, "한", layout.han, han_color);
+            draw_text_centered(hdc, fonts.mode, "A", layout.eng, eng_color);
 
-        let wrap_icon = RECT { right: layout.wrap.left + px(BTN_W), ..layout.wrap };
-        draw_text_centered(hdc, fonts.icon, GLYPH_WRAP, wrap_icon, if st.wrap { t.accent } else { t.text });
-        let opacity_color = if st.transparency > 0 { t.accent } else { t.text };
-        draw_text_centered(hdc, fonts.icon, GLYPH_OPACITY, layout.opacity, opacity_color);
-        let pin_glyph = if st.topmost { GLYPH_PINNED } else { GLYPH_PIN };
-        draw_text_centered(hdc, fonts.icon, pin_glyph, layout.pin, if st.topmost { t.accent } else { t.text });
+            draw_text_centered(hdc, fonts.symbol, MARK_TAB, layout.tabs, on_off(flags.tabs));
+            draw_text_centered(hdc, fonts.symbol, MARK_NEWLINE, layout.newlines, on_off(flags.newlines));
+            icon(GLYPH_WRAP, RECT { right: layout.wrap.left + px(BTN_W), ..layout.wrap }, flags.wrap);
+        }
+        icon(GLYPH_DRAW, layout.draw, flags.drawing);
+        icon(GLYPH_OPACITY, layout.opacity, flags.transparency > 0);
+        icon(if flags.topmost { GLYPH_PINNED } else { GLYPH_PIN }, layout.pin, flags.topmost);
 
-        if let Some(r) = layout.mode_badge {
+        if let Some(r) = layout.rect(Part::ModeBadge) {
             draw_text_centered(hdc, fonts.badge, app_info::SHORTCUT_TOGGLE_MODE, r, t.text_secondary);
         }
-        if let Some(r) = layout.wrap_badge {
+        if let Some(r) = layout.wrap_badge.filter(|_| !layout.drawing) {
             draw_text_centered(hdc, fonts.badge, app_info::SHORTCUT_WORD_WRAP, r, t.text_secondary);
         }
     }
@@ -940,8 +1048,16 @@ unsafe fn part_tooltip(part: Part) -> String {
         Part::Tabs => format!("Show tabs  ({MARK_TAB})"),
         Part::Newlines => format!("Show line breaks  ({MARK_NEWLINE})"),
         Part::Wrap => format!("Word wrap  ({})", app_info::SHORTCUT_WORD_WRAP),
-        Part::Opacity => format!("Transparency  ({}%)", G_TOOLBAR.transparency),
+        Part::Draw if G_TOOLBAR.flags.drawing => "Back to text editor".to_string(),
+        Part::Draw => "Drawing canvas".to_string(),
+        Part::Opacity => format!("Transparency  ({}%)", G_TOOLBAR.flags.transparency),
         Part::Pin => "Always on top".to_string(),
+        Part::Pen => "Pen  (P)".to_string(),
+        Part::Eraser => "Eraser  (E)  ·  Clear all  (Del)".to_string(),
+        Part::Hand => "Hand: drag to move  (H)".to_string(),
+        Part::PenStyle => "Pen color and width".to_string(),
+        Part::Copy => "Copy image  (Ctrl+C)".to_string(),
+        Part::Save => "Save as PNG  (Ctrl+S)".to_string(),
     }
 }
 
@@ -963,10 +1079,19 @@ unsafe fn update_tooltip_text(part: Part) {
 
 /// 투명도 버튼의 화면 좌표 (슬라이더 팝업 위치 기준).
 pub unsafe fn opacity_button_screen_rect() -> RECT {
+    part_screen_rect(Part::Opacity)
+}
+
+/// 색/굵기 버튼의 화면 좌표 (펜 팝업 위치 기준).
+pub unsafe fn pen_style_button_screen_rect() -> RECT {
+    part_screen_rect(Part::PenStyle)
+}
+
+unsafe fn part_screen_rect(part: Part) -> RECT {
     if G_TOOLBAR_HWND == HWND(0 as _) {
         return RECT::default();
     }
-    let r = toolbar_layout(client_width(G_TOOLBAR_HWND)).opacity;
+    let r = toolbar_layout(client_width(G_TOOLBAR_HWND)).rect(part).unwrap_or_default();
     let mut pts = [POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom }];
     MapWindowPoints(G_TOOLBAR_HWND, None, &mut pts);
     RECT { left: pts[0].x, top: pts[0].y, right: pts[1].x, bottom: pts[1].y }
@@ -1401,7 +1526,7 @@ pub unsafe fn create_edit_control(
 }
 
 /// 에디터 포맷 영역에 상단·왼쪽 여백을 준다.
-/// WM_SIZE·WM_SETFONT가 포맷 영역을 재계산하므로 그 이후마다 다시 호출해야 한다.
+/// WM_SIZE·WM_SETFONT·테마 변경이 포맷 영역을 재계산하므로 그 이후마다 다시 호출해야 한다.
 pub unsafe fn apply_editor_padding(hwnd_edit: HWND) {
     if hwnd_edit == HWND(0 as _) {
         return;
@@ -1668,13 +1793,14 @@ pub unsafe fn create_editor_controls(parent: HWND, word_wrap: bool) -> EditorCon
     }
 }
 
-/// 상단바·거터·에디터 크기를 새 클라이언트 영역에 맞게 조정한다.
+/// 상단바·거터·에디터·그림판 크기를 새 클라이언트 영역에 맞게 조정한다 (숨은 창도 함께).
 ///
 /// 최소 폭은 WM_GETMINMAXINFO로 막는다. DeferWindowPos로 원자 배치한다.
 pub unsafe fn resize_editor_controls(
     hwnd_toolbar: HWND,
     hwnd_gutter: HWND,
     hwnd_edit: HWND,
+    hwnd_canvas: HWND,
     width: i32,
     height: i32,
 ) {
@@ -1685,7 +1811,7 @@ pub unsafe fn resize_editor_controls(
     let edit_h = (height - bar_h).max(1);
     let edit_w = (width - gutter_w).max(1);
 
-    let Ok(mut hdwp) = BeginDeferWindowPos(3) else {
+    let Ok(mut hdwp) = BeginDeferWindowPos(4) else {
         return;
     };
 
@@ -1713,6 +1839,7 @@ pub unsafe fn resize_editor_controls(
     defer!(hwnd_toolbar, 0, 0, width, bar_h);
     defer!(hwnd_gutter, 0, bar_h, gutter_w, edit_h);
     defer!(hwnd_edit, gutter_w, bar_h, edit_w, edit_h);
+    defer!(hwnd_canvas, 0, bar_h, width, edit_h);
 
     let _ = EndDeferWindowPos(hdwp);
 

@@ -8,7 +8,7 @@
 
 **버전을 올려 `main`에 머지하면 태그·빌드·릴리스가 자동으로 진행됩니다.** 태그를 직접 만들 필요가 없습니다.
 
-1. 기능 브랜치(`feature/YYYYMM-NNN`)에서 작업하면서 [CHANGELOG.md](../CHANGELOG.md)의 `## [Unreleased]` 아래에 변경 내역을 적습니다.
+1. 기능 브랜치(`feature/기능-이름`, 예: `feature/drawing-canvas`)에서 작업하면서 [CHANGELOG.md](../CHANGELOG.md)의 `## [Unreleased]` 아래에 변경 내역을 적습니다.
 2. 릴리스할 때 같은 브랜치(또는 별도 릴리스 커밋)에서:
    - `## [Unreleased]` 내용을 `## [X.Y.Z] - YYYY-MM-DD` 아래로 옮기고, 맨 아래 비교 링크를 추가합니다.
    - `Cargo.toml`의 `version`을 `X.Y.Z`로 올리고 `cargo build`로 `Cargo.lock`도 갱신합니다.

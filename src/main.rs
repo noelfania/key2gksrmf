@@ -6,11 +6,15 @@
 #![allow(static_mut_refs)]
 
 mod app_info;
+mod canvas_export;
+mod canvas_window;
 mod config_store;
+mod drawing;
 mod editor_window;
 mod font_manager;
 mod hangul_engine;
 mod input_controller;
+mod pen_popup;
 mod startup_registry;
 mod system_theme;
 mod tray_manager;
@@ -32,6 +36,7 @@ use windows::{
             Threading::CreateMutexW,
         },
         UI::{
+            Controls::{SetWindowThemeAttribute, WTA_NONCLIENT, WTA_OPTIONS, WTNCA_NODRAWCAPTION},
             HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
             Input::KeyboardAndMouse::{
                 GetDoubleClickTime, GetKeyState, RegisterHotKey, SetFocus, UnregisterHotKey,
@@ -69,6 +74,11 @@ static mut G_HWND_MAIN: HWND = HWND(0 as _);
 static mut G_HWND_EDIT: HWND = HWND(0 as _);
 static mut G_HWND_GUTTER: HWND = HWND(0 as _);
 static mut G_HWND_TOOLBAR: HWND = HWND(0 as _);
+static mut G_HWND_CANVAS: HWND = HWND(0 as _);
+// 그림판 모드인지 (아니면 텍스트 에디터). 저장하지 않으며 앱은 항상 에디터로 시작한다.
+static mut G_DRAWING: bool = false;
+// 테두리를 끌어 창 크기를 바꾸는 중인지 (WM_SIZING ~ WM_EXITSIZEMOVE)
+static mut G_BORDER_SIZING: bool = false;
 static mut G_CONFIG: Option<config_store::AppConfig> = None;
 static mut G_NOTIFY_ICON_DATA: Option<NOTIFYICONDATAW> = None;
 static mut G_EMBEDDED_FONT: Option<font_manager::EmbeddedFont> = None;
@@ -111,12 +121,18 @@ unsafe fn commit_composition() {
     input().commit();
 }
 
-/// 입력 모드·탭/개행 표시·Wrap·항상 위·투명도 상태를 상단바에 반영한다.
+/// 입력 모드·그림판·설정 상태를 상단바에 반영한다.
 unsafe fn sync_toolbar() {
     let han = input().mode() == InputMode::Han;
+    let drawing = G_DRAWING;
+    let tool = canvas_window::tool();
     let flags = match G_CONFIG.as_ref() {
         Some(c) => editor_window::ToolbarFlags {
             han,
+            drawing,
+            tool,
+            pen_color: pen_color(c),
+            pen_width: c.pen_width,
             tabs: c.show_tabs,
             newlines: c.show_newlines,
             wrap: c.word_wrap,
@@ -125,6 +141,10 @@ unsafe fn sync_toolbar() {
         },
         None => editor_window::ToolbarFlags {
             han,
+            drawing,
+            tool,
+            pen_color: COLORREF(0),
+            pen_width: 1,
             tabs: false,
             newlines: false,
             wrap: true,
@@ -133,6 +153,51 @@ unsafe fn sync_toolbar() {
         },
     };
     editor_window::toolbar_set_state(flags);
+}
+
+// ---------- 그림판 ----------
+
+fn pen_color(cfg: &config_store::AppConfig) -> COLORREF {
+    COLORREF(config_store::parse_hex_color(&cfg.pen_color).unwrap_or(0))
+}
+
+/// 설정의 펜 색·굵기를 현재 DPI로 캔버스에 반영한다.
+unsafe fn apply_pen() {
+    if let Some(cfg) = G_CONFIG.as_ref() {
+        canvas_window::set_pen(pen_color(cfg).0, editor_window::px(cfg.pen_width as i32));
+    }
+}
+
+unsafe fn on_pen_change(color: COLORREF, width: u8) {
+    let Some(cfg) = G_CONFIG.as_mut() else {
+        return;
+    };
+    cfg.pen_color = config_store::format_hex_color(color.0);
+    cfg.pen_width = width;
+    config_store::save(cfg);
+    apply_pen();
+    set_tool(canvas_window::Tool::Pen);
+}
+
+unsafe fn set_tool(tool: canvas_window::Tool) {
+    canvas_window::set_tool(tool);
+    sync_toolbar();
+}
+
+/// 텍스트 에디터 ↔ 그림판. 글과 그림은 숨겨질 뿐 그대로 남는다.
+unsafe fn toggle_drawing_mode() {
+    if G_HWND_CANVAS == HWND(0 as _) {
+        return;
+    }
+    commit_composition();
+    G_DRAWING = !G_DRAWING;
+    let (editor, canvas) = if G_DRAWING { (SW_HIDE, SW_SHOW) } else { (SW_SHOW, SW_HIDE) };
+    let _ = ShowWindow(G_HWND_CANVAS, canvas);
+    let _ = ShowWindow(G_HWND_GUTTER, editor);
+    let _ = ShowWindow(G_HWND_EDIT, editor);
+    canvas_window::sync(false);
+    sync_toolbar();
+    focus_editor();
 }
 
 /// 설정의 탭·개행 표시 여부를 에디터에 반영한다.
@@ -198,9 +263,11 @@ unsafe fn relayout(hwnd: HWND) {
         G_HWND_TOOLBAR,
         G_HWND_GUTTER,
         G_HWND_EDIT,
+        G_HWND_CANVAS,
         rect.right,
         rect.bottom,
     );
+    canvas_window::sync(false);
 }
 
 /// Wrap 토글: ES_AUTOHSCROLL은 생성 후 변경 불가하므로 EDIT를 재생성한다.
@@ -233,6 +300,10 @@ unsafe fn toggle_word_wrap(hwnd: HWND) {
     let edit_h = (rect.bottom - editor_window::toolbar_height()).max(1);
 
     G_HWND_EDIT = editor_window::create_edit_control(hwnd, hinstance, word_wrap, edit_w, edit_h);
+    if G_DRAWING {
+        // 트레이 메뉴로 바꾼 경우: 새 EDIT가 그림판을 덮지 않게 한다
+        let _ = ShowWindow(G_HWND_EDIT, SW_HIDE);
+    }
     subclass_edit_control(G_HWND_EDIT);
     apply_font_to_edit(G_HWND_EDIT);
     set_edit_text(G_HWND_EDIT, &old_text);
@@ -291,9 +362,20 @@ unsafe fn set_input_mode(mode: InputMode) {
     sync_toolbar();
 }
 
+/// 지금 보이는 작업 창 (에디터 또는 그림판)
+unsafe fn active_view() -> HWND {
+    if G_DRAWING {
+        G_HWND_CANVAS
+    } else {
+        G_HWND_EDIT
+    }
+}
+
+/// 에디터(그림판 모드면 캔버스)에 포커스를 준다.
 unsafe fn focus_editor() {
-    if G_HWND_EDIT != HWND(0 as _) {
-        let _ = SetFocus(G_HWND_EDIT);
+    let view = active_view();
+    if view != HWND(0 as _) {
+        let _ = SetFocus(view);
     }
 }
 
@@ -358,6 +440,18 @@ unsafe fn set_dark_title_bar(hwnd: HWND, dark: bool) {
     );
 }
 
+/// 제목 표시줄에 아이콘만 남기고 글자는 그리지 않는다.
+/// 창 제목 자체는 남겨 두어 Alt+Tab·화면 낭독기에는 이름이 나온다.
+unsafe fn hide_caption_text(hwnd: HWND) {
+    let options = WTA_OPTIONS { dwFlags: WTNCA_NODRAWCAPTION, dwMask: WTNCA_NODRAWCAPTION };
+    let _ = SetWindowThemeAttribute(
+        hwnd,
+        WTA_NONCLIENT,
+        &options as *const WTA_OPTIONS as *const core::ffi::c_void,
+        std::mem::size_of::<WTA_OPTIONS>() as u32,
+    );
+}
+
 /// 제목 표시줄 배경에 맞는 '나' 아이콘(작은·큰)을 현재 DPI 크기로 설정한다.
 unsafe fn apply_window_icons(hwnd: HWND) {
     let hinstance: HINSTANCE = GetModuleHandleW(None).unwrap().into();
@@ -385,6 +479,8 @@ unsafe fn apply_theme(hwnd: HWND) {
         tray_manager::refresh_tray_icon(nid, hinstance);
     }
     editor_window::apply_control_theme(G_HWND_EDIT);
+    // 컨트롤 테마를 바꾸면 EDIT가 포맷 영역을 다시 계산해 여백이 사라진다
+    editor_window::apply_editor_padding(G_HWND_EDIT);
     editor_window::refresh_toolbar_theme();
     window_opacity::refresh_slider_theme();
     system_theme::flush_menu_themes();
@@ -406,6 +502,8 @@ unsafe fn apply_dpi_change(hwnd: HWND, dpi: u32, suggested: &RECT) {
         }
     }
     editor_window::refresh_toolbar_fonts();
+    canvas_window::refresh_dpi();
+    apply_pen();
     apply_window_icons(hwnd);
     let _ = SetWindowPos(
         hwnd,
@@ -428,7 +526,7 @@ unsafe fn hide_window(hwnd: HWND) {
 }
 
 unsafe fn show_window(hwnd: HWND) {
-    tray_manager::show_or_focus_window(hwnd, G_HWND_EDIT);
+    tray_manager::show_or_focus_window(hwnd, active_view());
     G_LAST_TRAY_SHOW_TICK = GetTickCount();
 }
 
@@ -563,6 +661,7 @@ unsafe fn run() {
     .unwrap();
 
     G_HWND_MAIN = hwnd;
+    hide_caption_text(hwnd);
     set_dark_title_bar(hwnd, dark);
     apply_window_icons(hwnd);
 
@@ -577,7 +676,7 @@ unsafe fn run() {
     G_NOTIFY_ICON_DATA = Some(tray_manager::register_tray_icon(
         hwnd,
         hinstance,
-        app_info::APP_NAME,
+        &app_info::window_title(),
     ));
 
     // 최초 실행 시에도 바로 입력할 수 있게 창을 띄운다
@@ -592,8 +691,8 @@ unsafe fn run() {
         if window_opacity::pre_translate(&msg) {
             continue;
         }
-        // F1(한/영 전환)은 포커스 위치와 상관없이 여기서 한 번만 처리한다
-        if msg.message == WM_KEYDOWN && msg.wParam.0 as u32 == VK_F1 {
+        // F1(한/영 전환)은 포커스 위치와 상관없이 여기서 한 번만 처리한다 (그림판에서는 쓰지 않는다)
+        if msg.message == WM_KEYDOWN && msg.wParam.0 as u32 == VK_F1 && !G_DRAWING {
             toggle_input_mode_and_focus_editor();
             continue;
         }
@@ -660,6 +759,7 @@ unsafe fn set_transparency(hwnd: HWND, transparency: u8, save: bool) {
         config_store::save(cfg);
     }
     window_opacity::apply(hwnd, transparency);
+    canvas_window::set_translucent(transparency > 0);
     sync_toolbar();
 }
 
@@ -708,7 +808,7 @@ unsafe extern "system" fn wnd_proc(
 
     match msg {
         WM_SYSKEYDOWN => {
-            if wparam.0 as u32 == 'Z' as u32 {
+            if wparam.0 as u32 == 'Z' as u32 && !G_DRAWING {
                 handle_alt_z_word_wrap(hwnd);
                 return LRESULT(0);
             }
@@ -765,6 +865,8 @@ unsafe extern "system" fn wnd_proc(
             G_HWND_TOOLBAR = controls.hwnd_toolbar;
             G_HWND_GUTTER = controls.hwnd_gutter;
             G_HWND_EDIT = controls.hwnd_edit;
+            G_HWND_CANVAS = canvas_window::create(hwnd);
+            apply_pen();
 
             // Edit 컨트롤 Subclassing (물리키 → 한글 조합)
             subclass_edit_control(G_HWND_EDIT);
@@ -777,6 +879,7 @@ unsafe extern "system" fn wnd_proc(
                     editor_window::apply_always_on_top(hwnd, true);
                 }
                 window_opacity::apply(hwnd, cfg.transparency);
+                canvas_window::set_translucent(cfg.transparency > 0);
             }
 
             apply_font_to_edit(G_HWND_EDIT);
@@ -789,7 +892,20 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
 
+        WM_SIZING => {
+            G_BORDER_SIZING = true;
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+
+        WM_WINDOWPOSCHANGED => {
+            // 기본 처리가 WM_SIZE를 보내 자식 창을 배치한 다음 잉크 오버레이를 맞춘다
+            let result = DefWindowProcW(hwnd, msg, wparam, lparam);
+            canvas_window::sync(G_BORDER_SIZING);
+            result
+        }
+
         WM_EXITSIZEMOVE => {
+            G_BORDER_SIZING = false;
             // 이동·크기 조절이 끝날 때마다 저장한다. PC 종료·강제 종료처럼 저장할 기회가 없어도 위치가 남는다
             save_window_bounds(hwnd);
             LRESULT(0)
@@ -821,7 +937,14 @@ unsafe extern "system" fn wnd_proc(
             }
             let w = (lparam.0 & 0xFFFF) as i32;
             let h = ((lparam.0 >> 16) & 0xFFFF) as i32;
-            editor_window::resize_editor_controls(G_HWND_TOOLBAR, G_HWND_GUTTER, G_HWND_EDIT, w, h);
+            editor_window::resize_editor_controls(
+                G_HWND_TOOLBAR,
+                G_HWND_GUTTER,
+                G_HWND_EDIT,
+                G_HWND_CANVAS,
+                w,
+                h,
+            );
             LRESULT(0)
         }
 
@@ -897,6 +1020,31 @@ unsafe extern "system" fn wnd_proc(
                 editor_window::IDC_SHOW_NEWLINES => {
                     if notif == BN_CLICKED as u16 {
                         toggle_whitespace_mark(true);
+                    }
+                }
+                editor_window::IDC_DRAW_MODE => toggle_drawing_mode(),
+                editor_window::IDC_PEN => set_tool(canvas_window::Tool::Pen),
+                editor_window::IDC_ERASER => set_tool(canvas_window::Tool::Eraser),
+                editor_window::IDC_HAND_TOOL => set_tool(canvas_window::Tool::Hand),
+                editor_window::IDC_PEN_STYLE => {
+                    if let Some(cfg) = G_CONFIG.as_ref() {
+                        pen_popup::toggle(
+                            hwnd,
+                            editor_window::pen_style_button_screen_rect(),
+                            pen_color(cfg),
+                            cfg.pen_width,
+                            on_pen_change,
+                        );
+                    }
+                }
+                editor_window::IDC_COPY_IMAGE => {
+                    if let Some(drawing) = canvas_window::drawing() {
+                        canvas_export::copy_to_clipboard(hwnd, drawing);
+                    }
+                }
+                editor_window::IDC_SAVE_IMAGE => {
+                    if let Some(drawing) = canvas_window::drawing() {
+                        canvas_export::save_as_png(hwnd, drawing);
                     }
                 }
                 editor_window::IDC_GUTTER_LINE => {
@@ -984,6 +1132,7 @@ unsafe extern "system" fn wnd_proc(
         WM_DESTROY => {
             save_window_bounds(hwnd);
             cleanup_embedded_font();
+            canvas_window::cleanup();
             editor_window::cleanup();
             if let Some(nid) = &G_NOTIFY_ICON_DATA {
                 tray_manager::remove_tray_icon(nid);

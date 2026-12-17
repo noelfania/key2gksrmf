@@ -22,6 +22,7 @@ key2gksrmf를 만들면서 마주한 문제, 검토, 해결 여부를 모아 둔
 | [03-han-eng-mode-toggle.md](03-han-eng-mode-toggle.md) | 오른쪽 Alt 충돌 → 상단바 `한`/`A` + F1 단축키 |
 | [04-embedded-korean-font.md](04-embedded-korean-font.md) | 한글 폰트 없는 환경 대비 Pretendard Regular 내장 |
 | [05-ui-window-behavior.md](05-ui-window-behavior.md) | 캐럿, 스크롤바, 작업 표시줄, 트레이, 상태바 등 UI |
+| [10-drawing-canvas-tracing.md](10-drawing-canvas-tracing.md) | 그림판 모드, 종이만 투명하게 만드는 잉크 오버레이 |
 
 ### 검토
 
