@@ -6,6 +6,8 @@ key2gksrmf의 버전별 변경 내역입니다. 형식은 [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
 ### Added
 
 - 그림판 모드: 상단바 붓 버튼으로 텍스트 에디터와 흰 캔버스를 오간다. 글과 그림은 서로 남아 있다 (그림은 앱을 종료하면 사라진다).
@@ -156,7 +158,8 @@ key2gksrmf의 버전별 변경 내역입니다. 형식은 [Keep a Changelog](htt
 
 - 첫 릴리스. 트레이 상주 에디터에서 물리키를 두벌식 한글로 조합.
 
-[Unreleased]: https://github.com/noelfania/key2gksrmf/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/noelfania/key2gksrmf/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/noelfania/key2gksrmf/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/noelfania/key2gksrmf/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/noelfania/key2gksrmf/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/noelfania/key2gksrmf/compare/v0.2.1...v0.3.0
