@@ -196,12 +196,12 @@ pub unsafe fn open_homepage() {
     ShellExecuteW(None, w!("open"), PCWSTR(url.as_ptr()), None, None, SW_SHOWNORMAL);
 }
 
-/// 창을 표시하고 포커스한다.
-pub unsafe fn show_or_focus_window(hwnd: HWND, hwnd_edit: HWND) {
+/// 창을 표시하고 `hwnd_focus`(에디터 또는 그림판)에 포커스한다.
+pub unsafe fn show_or_focus_window(hwnd: HWND, hwnd_focus: HWND) {
     // SW_SHOW 대신 SW_RESTORE를 사용하여 비정상적으로 최소화된 경우도 복구
     let _ = ShowWindow(hwnd, SW_RESTORE);
     let _ = SetForegroundWindow(hwnd);
-    if hwnd_edit != HWND(0 as _) {
-        let _ = SetFocus(hwnd_edit);
+    if hwnd_focus != HWND(0 as _) {
+        let _ = SetFocus(hwnd_focus);
     }
 }

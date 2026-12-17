@@ -64,10 +64,10 @@ const POPUP_GAP: i32 = 4;
 const TBM_GETPOS: u32 = 0x0400;
 const VK_ESCAPE_RAW: u16 = 0x1B;
 const VK_RETURN_RAW: u16 = 0x0D;
-const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(33);
-const DWMWCP_ROUNDSMALL: i32 = 3;
+pub const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(33);
+pub const DWMWCP_ROUNDSMALL: i32 = 3;
 // 바깥 클릭으로 닫힌 직후 같은 클릭이 버튼에 닿아 다시 열리는 것을 막는 시간 (ms)
-const REOPEN_GUARD_MS: u32 = 300;
+pub const REOPEN_GUARD_MS: u32 = 300;
 
 /// 값이 바뀔 때마다 (투명도, 확정 여부)로 호출된다. 확정은 팝업이 닫힐 때 한 번.
 pub type OnChange = unsafe fn(u8, bool);
@@ -201,6 +201,13 @@ pub unsafe fn pre_translate(msg: &MSG) -> bool {
     true
 }
 
+/// 열린 슬라이더를 메인 창이 소유한 다른 창(잉크 오버레이) 위로 올린다.
+pub unsafe fn raise_slider() {
+    if let Some(popup) = G_POPUP.as_ref() {
+        let _ = SetWindowPos(popup.hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
 /// 테마가 바뀌면 열린 팝업도 다시 칠한다.
 pub unsafe fn refresh_slider_theme() {
     if let Some(popup) = G_POPUP.as_ref() {
@@ -215,7 +222,7 @@ pub unsafe fn refresh_slider_theme() {
 }
 
 /// 버튼 아래, 오른쪽 끝을 맞춰 두고 모니터 작업 영역 밖으로 나가지 않게 한다.
-unsafe fn popup_position(anchor: RECT, w: i32, h: i32) -> (i32, i32) {
+pub unsafe fn popup_position(anchor: RECT, w: i32, h: i32) -> (i32, i32) {
     let mut x = anchor.right - w;
     let mut y = anchor.bottom + px(POPUP_GAP);
     let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };

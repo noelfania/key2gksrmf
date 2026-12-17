@@ -107,6 +107,10 @@ flowchart LR
 | 앱 식별자 | `src/app_info.rs` | 앱 이름, 창/owner 클래스, mutex 이름, 타이틀, 단축키 표시 문자열 |
 | 트레이 | `src/tray_manager.rs` | 아이콘 등록·재등록, 테마·DPI별 아이콘, 컨텍스트 메뉴, 창 표시/포커스 |
 | 에디터 창 | `src/editor_window.rs` | 팔레트, 상단바(`k2g_toolbar`)·거터(`k2g_gutter`)·EDIT 생성·리사이즈, DPI 배율 |
+| 그림판 모델 | `src/drawing.rs` | 선 목록, 지우개 판정, 실행 취소, 캔버스 이동 (Win32 비의존) |
+| 그림판 창 | `src/canvas_window.rs` | 캔버스(`k2g_canvas`), 잉크 오버레이(`k2g_ink_overlay`), 마우스·단축키 |
+| 그림 내보내기 | `src/canvas_export.rs` | 클립보드 `CF_DIB`, PNG 저장 |
+| 펜 팝업 | `src/pen_popup.rs` | 색·굵기 선택 |
 | 한글 엔진 | `src/hangul_engine.rs` | `HangulComposer`, `convert_eng_to_kor`, 조합 테이블 |
 | 설정 | `src/config_store.rs` | `config.json` 로드/저장 |
 | 시작 프로그램 | `src/startup_registry.rs` | `HKCU\...\Run` 등록/해제 |
@@ -166,7 +170,7 @@ flowchart TD
 - DPI: 매니페스트 PerMonitorV2. 치수는 96 DPI 기준 값을 `editor_window::px()`로 환산, `WM_DPICHANGED`에서 폰트·아이콘·레이아웃 재계산
 - 테마: `AppsUseLightTheme`에 따라 다크 제목 표시줄(`DWMWA_USE_IMMERSIVE_DARK_MODE`), 다크 팔레트, 다크 스크롤바·툴팁(`SetWindowTheme("DarkMode_Explorer")`). `WM_SETTINGCHANGE("ImmersiveColorSet")`·`WM_DWMCOLORIZATIONCOLORCHANGED`에서 즉시 재적용
 - 창 아이콘: 제목 표시줄이 어두우면(다크 모드 또는 어두운 강조색 제목 표시줄) 흰 '나'(102), 아니면 검은 '나'(101). `WM_SETICON`으로 DPI 크기에 맞춰 설정
-- 타이틀: `key2gksrmf 64bit {version}` (`app_info::window_title`)
+- 타이틀: `key2gksrmf 64bit {version}` (`app_info::window_title`). 제목 표시줄에는 아이콘만 보이고 글자는 그리지 않는다 (`SetWindowThemeAttribute`의 `WTNCA_NODRAWCAPTION`). 제목 문자열은 Alt+Tab·화면 낭독기용으로 남긴다
 - 단일 인스턴스: mutex `Local\\key2gksrmf_single_instance` (디버그 빌드는 `_debug` 접미사로 별도 인스턴스)
 
 ### 5.2 상단바 (높이 36px @96DPI)
@@ -187,9 +191,11 @@ flowchart TD
 | 탭 표시 (`→`, Segoe UI Symbol) | `IDC_SHOW_TABS` (2007) | 켜짐 표시는 Wrap과 같음. 설정 `show_tabs` |
 | 개행 표시 (`↵`, Segoe UI Symbol) | `IDC_SHOW_NEWLINES` (2008) | 설정 `show_newlines` |
 | Wrap (↵ `E751`) + `Alt+Z` 배지 | `IDC_WORD_WRAP_CHECK` (2004) | 켜짐: 옅은 강조색 배경 + 강조색 아이콘 |
+| 그림판 (붓 `E771`) | `IDC_DRAW_MODE` (2009) | 에디터 ↔ 그림판 전환. 두 모드에서 같은 자리에 있다 |
 | 투명도 (`E793`) | `IDC_OPACITY_BUTTON` (2006) | 슬라이더 팝업 토글. 투명도 > 0이면 켜짐 표시, 툴팁에 현재 % |
 | 항상 위 (핀 `E718`/`E840`) | `IDC_ALWAYS_ON_TOP_CHECK` (2001) | 트레이 메뉴와 동기화 |
 
+- 그림판 모드에서는 글 입력용 버튼(한/A·탭·개행·Wrap) 대신 왼쪽에 펜(2010)·지우개(2011)·손(2015)·색/굵기(2012)·복사(2013)·저장(2014)을 보여 준다. `ToolbarLayout::rect`가 안 보이는 버튼에 None을 돌려주므로 hit test·툴팁도 함께 빠진다
 - 상태는 `editor_window::toolbar_set_state(ToolbarFlags { .. })`로 반영 (`main::sync_toolbar`)
 - hover/press는 `TrackMouseEvent`·`SetCapture`로 추적, 눌렀다 같은 영역에서 떼면 실행
 - 창이 좁아 모두 들어가지 않으면 단축키 배지부터 숨긴다 (툴팁에는 계속 단축키 표시)
@@ -225,7 +231,7 @@ flowchart TD
   - 상단바↔에디터: 상단바 맨 아래, `paint_toolbar`에서 그림
   - 거터↔에디터: 거터 오른쪽 끝, `paint_gutter`에서 그림
 - 에디터 첫 행 여백: `EM_SETRECT`로 포맷 영역에 상단 6px·왼쪽 4px 인셋 (DPI 비례).
-  `WM_SIZE`·`WM_SETFONT`가 포맷 영역을 재계산하므로 리사이즈·폰트 적용 후 재호출 필요
+  `WM_SIZE`·`WM_SETFONT`·컨트롤 테마 변경이 포맷 영역을 재계산하므로 리사이즈·폰트·테마 적용 후 재호출 필요
 
 #### 행 번호 거터 (폭 44px @96DPI)
 
@@ -264,6 +270,19 @@ flowchart TD
   - 닫기: 바깥 클릭(`WA_INACTIVE` → `WM_CLOSE` 게시)·Enter는 확정, Esc는 연 시점 값으로 되돌림 (메시지 루프의 `window_opacity::pre_translate`)
   - 바깥 클릭이 투명도 버튼이면 닫힌 직후 300ms 동안 다시 열지 않는다 (같은 클릭으로 재오픈 방지)
 
+#### 그림판 (`canvas_window.rs`, `drawing.rs`)
+
+- 에디터·거터와 같은 자리에 놓인 자식 창 `k2g_canvas`를 `main::toggle_drawing_mode`가 번갈아 보여 준다. 모드는 저장하지 않으며 앱은 항상 에디터로 시작한다. F1·Alt+Z는 그림판에서 쓰지 않는다
+- 그림은 벡터 선(`Stroke`)의 목록이다. 좌표는 i32 캔버스 좌표(1:1 px, 확대/축소 없음)라 창 크기와 무관하고, `View.offset`이 창 왼쪽 위의 캔버스 좌표다
+- **종이만 투명하게**: `LWA_ALPHA`는 창 전체에 걸려 선까지 흐려진다. 그래서 선은 투명 배경 비트맵(`Surface`, 32bpp premultiplied DIB + GDI+)에 그려 두고
+  - 투명도 0%: 캔버스 `WM_PAINT`가 흰 바탕에 합성한다
+  - 1% 이상: 캔버스는 흰색만 칠하고, 메인 창이 소유한 `WS_POPUP` 오버레이에 `UpdateLayeredWindowIndirect`로 선을 올린다. `WS_EX_TRANSPARENT`라 마우스는 아래 캔버스가 받는다
+- `canvas_window::sync()`가 오버레이의 위치·크기·표시 여부를 캔버스에 맞춘다. `WM_WINDOWPOSCHANGED`(이동·크기·숨김), 모드 전환, 투명도 변경, 레이아웃 변경 때 호출한다. 소유된 창은 owner를 `SW_HIDE`해도 숨지 않으므로 직접 숨긴다
+- 테두리를 끌어 크기를 바꾸는 동안(`WM_SIZING`~`WM_EXITSIZEMOVE`) 원점이 움직이면 그만큼 `View`를 보정해 그림을 화면의 같은 자리에 둔다. 창 이동·스냅에서는 그림이 창을 따라간다
+- 도구는 펜(`P`)·지우개(`E`)·손(`H`). 손 도구는 왼쪽 드래그를 캔버스 이동(`Drag::Pan`, Space+드래그와 같은 경로)으로 쓴다. 이동은 실행 취소 대상이 아니다
+- 그리는 중에는 새 선분만 덧그리고, 펜을 떼면 `GdipDrawCurve`로 매끄럽게 다시 그린다. 지우개 드래그 한 번은 실행 취소 한 단계다
+- 내보내기: 그린 영역 + 여백 16px을 흰 배경 24bpp로 그린다. 한 변 30,000px 또는 1억 픽셀을 넘으면 알리고 중단한다
+
 ### 5.5 트레이
 
 `NOTIFYICON_VERSION_4`로 등록한다 (키보드 Win+B 접근, `WM_CONTEXTMENU` 기준 좌표).
@@ -291,7 +310,7 @@ Exit
 - `TrackPopupMenu` 뒤 `PostMessage(WM_NULL)` (메뉴가 닫히지 않는 문제 방지)
 - 다크 메뉴: uxtheme ordinal 135 `SetPreferredAppMode(AllowDark)`, 테마 변경 시 136 `FlushMenuThemes`. 비공개 API라 실패해도 무시
 - 아이콘: 작업 표시줄 테마(`SystemUsesLightTheme`)에 따라 검은/흰 '나', `LoadIconMetric(LIM_SMALL)`로 DPI 크기
-- 툴팁: `key2gksrmf` (입력 모드는 표시하지 않음)
+- 툴팁: `key2gksrmf 64bit {version}` (`app_info::window_title`, 입력 모드는 표시하지 않음)
 - 탐색기 재시작(`TaskbarCreated`) 시 아이콘 재등록
 
 ### 5.6 전역 단축키 (Ctrl+Alt+Shift+G)
@@ -357,6 +376,8 @@ flowchart TD
   "always_on_top": false,
   "start_with_windows": false,
   "word_wrap": true,
+  "pen_color": "#000000",
+  "pen_width": 4,
   "global_hotkey_open": false,
   "transparency": 0,
   "colors": {
@@ -376,6 +397,7 @@ flowchart TD
 ```
 
 - `x`, `y`는 optional. 없거나 유효 모니터 밖이면 `CW_USEDEFAULT`
+- `pen_color`(`#RRGGBB`)·`pen_width`(96 DPI 기준 px, 1~40): 그림판 펜. 색을 읽지 못하면 검은색
 - `word_wrap` 기본값: `true` (기존 config에 없으면 자동 줄바꿈)
 - `global_hotkey_open` 기본값: `false` (전역 단축키 미등록)
 - `colors`·`colors_dark`의 각 키는 optional `"#RRGGBB"`. 없거나 형식이 잘못되면 내장 팔레트로 폴백 (5.3 색상 테마 참고)

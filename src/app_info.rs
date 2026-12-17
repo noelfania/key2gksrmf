@@ -23,6 +23,7 @@ const BITNESS_LABEL: &str = "32bit";
 #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
 const BITNESS_LABEL: &str = "unknown";
 
+/// 창 제목(Alt+Tab 등에 표시, 제목 표시줄에는 그리지 않음)과 트레이 툴팁에 쓰는 이름·버전.
 pub fn window_title() -> String {
     format!("{APP_NAME} {BITNESS_LABEL} {}", env!("CARGO_PKG_VERSION"))
 }
