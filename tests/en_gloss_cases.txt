@@ -7,3 +7,5 @@ Contact support => contact 문의하다 | support 지원
 No files found => file 파일 | find 찾다
 Download for Windows => download 다운로드
 You can change your settings at any time. => change 변경하다 | settings 설정 | at any time 언제든지
+# 모르는 낱말이 절반을 넘어도 아는 낱말은 푼다
+kubectl yaml dedupe apply => apply 적용하다

@@ -2137,7 +2137,9 @@ fn translate_segment(tokens: &[Token], mark: &str) -> String {
 }
 
 /// 풀이할 만한 줄인지. 아는 낱말이 거의 없으면(주소, 코드, 제품 이름) 아니다.
-fn worth_reading(text: &str, segments: &[Segment]) -> bool {
+/// `strict`면 모르는 소문자 낱말이 절반을 넘는 줄도 버린다. 문장 번역은 모르는 낱말이 많으면
+/// 엉뚱한 문장이 되지만, 낱말 목록은 아는 낱말만이라도 보여 주는 편이 낫다.
+fn worth_reading(text: &str, segments: &[Segment], strict: bool) -> bool {
     if looks_like_code(text) {
         return false;
     }
@@ -2155,7 +2157,7 @@ fn worth_reading(text: &str, segments: &[Segment]) -> bool {
     let has_phrase = filled().any(|(t, _)| dict().get(&whole(t), Pos::Phrase).is_some());
     let has_date = filled().any(|(t, _)| t.iter().any(|t| t.fixed.is_some()));
     let meaningful = known > 0 || function > 2 || has_phrase || has_date;
-    !only_names && unknown * 2 <= words.len() && meaningful
+    !only_names && (!strict || unknown * 2 <= words.len()) && meaningful
 }
 
 /// 사전 항목 가운데 `order` 순서로 처음 맞는 품사의 뜻. (뜻, 손으로 고른 낱말인지)
@@ -2223,7 +2225,7 @@ fn gloss_at(tokens: &[Token], i: usize) -> (usize, Option<(String, &'static str)
 /// 영어 한 줄의 내용어를 원형과 뜻으로 늘어놓는다. 읽을 만한 낱말이 거의 없으면 None.
 pub fn glosses(text: &str) -> Option<Vec<Gloss>> {
     let segments = segments(text);
-    if !worth_reading(text, &segments) {
+    if !worth_reading(text, &segments, false) {
         return None;
     }
     let mut out: Vec<Gloss> = Vec::new();
@@ -2246,7 +2248,7 @@ pub fn glosses(text: &str) -> Option<Vec<Gloss>> {
 #[cfg(test)]
 pub(crate) fn translate(text: &str) -> Option<String> {
     let segments = segments(text);
-    if !worth_reading(text, &segments) {
+    if !worth_reading(text, &segments, true) {
         return None;
     }
     let mut out = String::new();
