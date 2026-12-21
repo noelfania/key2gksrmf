@@ -14,7 +14,12 @@ mod editor_window;
 mod font_manager;
 mod hangul_engine;
 mod input_controller;
+mod en_ko;
+mod ja_ko;
+mod korean;
+mod lens_window;
 mod pen_popup;
+mod screen_ocr;
 mod startup_registry;
 mod system_theme;
 mod tray_manager;
@@ -59,6 +64,7 @@ const EM_GETSEL: u32 = 0x00B0;
 const EM_SETSEL: u32 = 0x00B1;
 const EM_SCROLLCARET: u32 = 0x00B7;
 const VK_F1: u32 = 0x70;
+const VK_F2: u32 = 0x71;
 const EN_VSCROLL_RAW: u16 = 0x0602;
 const WM_DWMCOLORIZATIONCOLORCHANGED_RAW: u32 = 0x0320;
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
@@ -126,6 +132,7 @@ unsafe fn sync_toolbar() {
     let han = input().mode() == InputMode::Han;
     let drawing = G_DRAWING;
     let tool = canvas_window::tool();
+    let lens = lens_window::is_enabled();
     let flags = match G_CONFIG.as_ref() {
         Some(c) => editor_window::ToolbarFlags {
             han,
@@ -133,6 +140,7 @@ unsafe fn sync_toolbar() {
             tool,
             pen_color: pen_color(c),
             pen_width: c.pen_width,
+            lens,
             tabs: c.show_tabs,
             newlines: c.show_newlines,
             wrap: c.word_wrap,
@@ -145,6 +153,7 @@ unsafe fn sync_toolbar() {
             tool,
             pen_color: COLORREF(0),
             pen_width: 1,
+            lens,
             tabs: false,
             newlines: false,
             wrap: true,
@@ -191,6 +200,9 @@ unsafe fn toggle_drawing_mode() {
     }
     commit_composition();
     G_DRAWING = !G_DRAWING;
+    if G_DRAWING {
+        lens_window::disable();
+    }
     let (editor, canvas) = if G_DRAWING { (SW_HIDE, SW_SHOW) } else { (SW_SHOW, SW_HIDE) };
     let _ = ShowWindow(G_HWND_CANVAS, canvas);
     let _ = ShowWindow(G_HWND_GUTTER, editor);
@@ -198,6 +210,38 @@ unsafe fn toggle_drawing_mode() {
     canvas_window::sync(false);
     sync_toolbar();
     focus_editor();
+}
+
+// ---------- 번역 렌즈 ----------
+
+/// 투명도 버튼 아래에 슬라이더를 연다 (열려 있으면 닫는다).
+unsafe fn toggle_opacity_slider(hwnd: HWND) {
+    let current = G_CONFIG.as_ref().map_or(0, |c| c.transparency);
+    window_opacity::toggle_slider(hwnd, editor_window::opacity_button_screen_rect(), current, on_slider_change);
+}
+
+unsafe fn toggle_lens(hwnd: HWND) {
+    if lens_window::is_enabled() {
+        lens_window::disable();
+        sync_toolbar();
+        return;
+    }
+    if !screen_ocr::is_available() {
+        let app_name = app_info::to_wide(app_info::APP_NAME);
+        MessageBoxW(
+            hwnd,
+            w!("일본어나 영어 글자 인식이 설치되어 있지 않습니다.\n\nWindows 설정 > 시간 및 언어 > 언어 및 지역에서 일본어(영어도 읽습니다)나 영어를 추가하고 '광학 문자 인식'이 설치됐는지 확인한 뒤 다시 켜 주세요."),
+            PCWSTR(app_name.as_ptr()),
+            MB_ICONINFORMATION | MB_OK,
+        );
+        return;
+    }
+    lens_window::enable(hwnd);
+    sync_toolbar();
+    // 불투명하면 뒤의 글이 보이지 않으므로 바로 조절할 수 있게 한다
+    if G_CONFIG.as_ref().is_some_and(|c| c.transparency == 0) {
+        toggle_opacity_slider(hwnd);
+    }
 }
 
 /// 설정의 탭·개행 표시 여부를 에디터에 반영한다.
@@ -483,6 +527,7 @@ unsafe fn apply_theme(hwnd: HWND) {
     editor_window::apply_editor_padding(G_HWND_EDIT);
     editor_window::refresh_toolbar_theme();
     window_opacity::refresh_slider_theme();
+    lens_window::reset();
     system_theme::flush_menu_themes();
     let _ = RedrawWindow(
         hwnd,
@@ -696,6 +741,13 @@ unsafe fn run() {
             toggle_input_mode_and_focus_editor();
             continue;
         }
+        if msg.message == WM_KEYDOWN && msg.wParam.0 as u32 == VK_F2 && !G_DRAWING {
+            // 누르고 있을 때의 반복 입력은 무시한다
+            if msg.lParam.0 & (1 << 30) == 0 {
+                toggle_lens(hwnd);
+            }
+            continue;
+        }
         let _ = TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -712,6 +764,12 @@ unsafe fn min_window_size(style: WINDOW_STYLE, ex_style: WINDOW_EX_STYLE) -> (i3
     };
     let _ = AdjustWindowRectExForDpi(&mut rc, style, false, ex_style, editor_window::dpi());
     ((rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1))
+}
+
+/// 창의 위치·크기·표시 여부가 바뀌었는지 (순서만 바뀐 것은 제외)
+fn moved_or_hidden(pos: &WINDOWPOS) -> bool {
+    let unchanged = SWP_NOMOVE | SWP_NOSIZE;
+    pos.flags & unchanged != unchanged || pos.flags & (SWP_HIDEWINDOW | SWP_SHOWWINDOW) != SET_WINDOW_POS_FLAGS(0)
 }
 
 /// 창 위치·크기를 설정에 저장한다. 시작 시 `CreateWindowExW`에 그대로 넘기므로 화면 좌표로 저장한다.
@@ -901,6 +959,9 @@ unsafe extern "system" fn wnd_proc(
             // 기본 처리가 WM_SIZE를 보내 자식 창을 배치한 다음 잉크 오버레이를 맞춘다
             let result = DefWindowProcW(hwnd, msg, wparam, lparam);
             canvas_window::sync(G_BORDER_SIZING);
+            if moved_or_hidden(&*(lparam.0 as *const WINDOWPOS)) {
+                lens_window::reset();
+            }
             result
         }
 
@@ -998,13 +1059,7 @@ unsafe extern "system" fn wnd_proc(
                 }
                 editor_window::IDC_OPACITY_BUTTON => {
                     if notif == BN_CLICKED as u16 {
-                        let current = G_CONFIG.as_ref().map_or(0, |c| c.transparency);
-                        window_opacity::toggle_slider(
-                            hwnd,
-                            editor_window::opacity_button_screen_rect(),
-                            current,
-                            on_slider_change,
-                        );
+                        toggle_opacity_slider(hwnd);
                     }
                 }
                 editor_window::IDC_WORD_WRAP_CHECK => {
@@ -1020,6 +1075,12 @@ unsafe extern "system" fn wnd_proc(
                 editor_window::IDC_SHOW_NEWLINES => {
                     if notif == BN_CLICKED as u16 {
                         toggle_whitespace_mark(true);
+                    }
+                }
+                editor_window::IDC_LENS => {
+                    toggle_lens(hwnd);
+                    if !window_opacity::is_open() {
+                        focus_editor();
                     }
                 }
                 editor_window::IDC_DRAW_MODE => toggle_drawing_mode(),
@@ -1133,6 +1194,7 @@ unsafe extern "system" fn wnd_proc(
             save_window_bounds(hwnd);
             cleanup_embedded_font();
             canvas_window::cleanup();
+            lens_window::disable();
             editor_window::cleanup();
             if let Some(nid) = &G_NOTIFY_ICON_DATA {
                 tray_manager::remove_tray_icon(nid);

@@ -1,0 +1,9 @@
+# 번역 렌즈의 영어 낱말 풀이 시험. "영어 => 원형 뜻 | 원형 뜻 | ..."
+# 기능어·숫자·이름은 빼고 내용어만 원형과 사전 뜻으로 늘어놓는다.
+Your trial period has expired. => trial period 체험 기간 | expire 만료되다
+Save the file => save 저장하다 | file 파일
+Sign in to save your files => sign in 로그인하다 | save 저장하다 | file 파일
+Contact support => contact 문의하다 | support 지원
+No files found => file 파일 | find 찾다
+Download for Windows => download 다운로드
+You can change your settings at any time. => change 변경하다 | settings 설정 | at any time 언제든지

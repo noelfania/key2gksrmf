@@ -13,6 +13,7 @@ pub const APP_HOMEPAGE: &str = "https://github.com/noelfania/key2gksrmf";
 
 // 단축키 표시 문자열 (상단바 배지·툴팁·트레이 메뉴 공용)
 pub const SHORTCUT_TOGGLE_MODE: &str = "F1";
+pub const SHORTCUT_LENS: &str = "F2";
 pub const SHORTCUT_WORD_WRAP: &str = "Alt+Z";
 pub const SHORTCUT_OPEN_WINDOW: &str = "Ctrl+Alt+Shift+G";
 
