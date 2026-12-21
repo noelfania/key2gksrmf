@@ -1232,6 +1232,21 @@ unsafe fn edit_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         if !input().filter_char(wparam.0 as u32) {
             return LRESULT(0);
         }
+        // WM_SYSCHAR(Alt+문자)는 EDIT가 글자를 넣지 않는다
+        if msg == WM_CHAR {
+            input().before_char(&editor_window::EditBuffer(hwnd), wparam.0 as u32);
+        }
+    }
+
+    // 우클릭 메뉴의 실행 취소도 여러 단계 되돌리기로 (EDIT 기본은 한 단계뿐)
+    const EM_UNDO_MSG: u32 = 0x00C7;
+    if msg == WM_UNDO || msg == EM_UNDO_MSG {
+        input().undo(&mut editor_window::EditBuffer(hwnd));
+        return LRESULT(1);
+    }
+    // 잘라내기(Ctrl+X·Shift+Del·메뉴)와 메뉴의 삭제는 EDIT가 직접 처리하므로 그 전에 기록한다
+    if msg == WM_CUT || msg == WM_CLEAR {
+        input().before_edit_command(&editor_window::EditBuffer(hwnd));
     }
 
     if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {

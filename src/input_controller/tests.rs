@@ -123,6 +123,13 @@ fn named_token(name: &str) -> Token {
         };
         return Token::Key(KeyEvent { vk, shift: true, ..Default::default() }, None);
     }
+    if let Some(rest) = name.strip_prefix("Ctrl+Shift+") {
+        let c = rest.chars().next().expect("Ctrl+Shift+ 뒤 키 이름").to_ascii_uppercase();
+        return Token::Key(
+            KeyEvent { vk: c as u32, ctrl: true, shift: true, ..Default::default() },
+            Some((c as u16) - 0x40),
+        );
+    }
     if let Some(rest) = name.strip_prefix("Ctrl+") {
         let (vk, ch) = if rest == "BS" {
             (VK_BACK, 0x7F)
@@ -532,6 +539,7 @@ fn run_keys<S: SimBuffer>(buf: &mut S, ctrl: &mut InputController, tokens: &[Tok
                 if let Some(c) = ch {
                     // Alt 조합은 WM_SYSCHAR → EDIT는 문자를 넣지 않는다
                     if ctrl.filter_char(*c as u32) && !ev.alt {
+                        ctrl.before_char(buf, *c as u32);
                         buf.char_default(*c);
                     }
                 }

@@ -6,9 +6,7 @@
 
 ## Undo / Redo (`Ctrl+Z`, `Ctrl+Y`)
 
-- 물리키 조합 전환 후 기본 `EDIT` undo/redo에 맡기는 부분이 있다.
-- 기본 EDIT는 1단계 undo라서 조합 중에는 Ctrl+Z가 마지막 자모 변경만 되돌린다.
-- 커스텀 undo 스택은 `InputController`에 두면 Wrap 토글로 EDIT를 다시 만들어도 유지할 수 있다. 시나리오 테스트(`tests/editor_cases.txt`)로 검증 가능. 별도 작업으로 미결정.
+- `InputController`의 여러 단계 되돌리기 기록으로 해결 → [12-multi-step-undo.md](12-multi-step-undo.md).
 
 ## `Ctrl+Backspace` 동작
 

@@ -3,11 +3,17 @@
 
 use crate::hangul_engine::HangulComposer;
 
+mod history;
+use history::{EditKind, History};
+
 pub const VK_BACK: u32 = 0x08;
 pub const VK_SHIFT: u32 = 0x10;
 pub const VK_CONTROL: u32 = 0x11;
+pub const VK_PRIOR: u32 = 0x21;
 pub const VK_END: u32 = 0x23;
 pub const VK_HOME: u32 = 0x24;
+pub const VK_DOWN: u32 = 0x28;
+pub const VK_DELETE: u32 = 0x2E;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputMode {
@@ -156,6 +162,7 @@ pub struct InputController {
     compose_start: Option<u32>,
     compose_len_utf16: u32,
     suppress_next_char: bool,
+    history: History,
 }
 
 impl Default for InputController {
@@ -172,6 +179,7 @@ impl InputController {
             compose_start: None,
             compose_len_utf16: 0,
             suppress_next_char: false,
+            history: History::default(),
         }
     }
 
@@ -201,6 +209,40 @@ impl InputController {
 
     pub fn on_mouse_down(&mut self) {
         self.commit();
+        self.history.cut();
+    }
+
+    /// 원래 EDIT 프로시저가 WM_CHAR(`filter_char`를 통과한 문자)로 글을 바꾸기 직전에 부른다.
+    pub fn before_char<B: TextBuffer>(&mut self, buf: &B, ch: u32) {
+        match ch {
+            0x08 => self.history.before_edit(buf, EditKind::Deleting),
+            // 띄어쓰기·탭·줄바꿈까지 앞 낱말과 한 묶음으로 되돌린다
+            0x09 | 0x0D | 0x20 => {
+                self.history.before_edit(buf, EditKind::Typing);
+                self.history.cut();
+            }
+            c if c > 0x20 => self.history.before_edit(buf, EditKind::Typing),
+            // 그 밖의 제어 문자(Ctrl+C·V·X 등)는 글을 바꾸지 않거나 따로 기록한다
+            _ => {}
+        }
+    }
+
+    /// 잘라내기·지우기(WM_CUT·WM_CLEAR)처럼 EDIT가 직접 글을 바꾸기 직전에 부른다.
+    pub fn before_edit_command<B: TextBuffer>(&mut self, buf: &B) {
+        self.commit();
+        self.history.before_edit(buf, EditKind::Single);
+    }
+
+    /// 여러 단계 되돌리기 (Ctrl+Z, 메뉴의 실행 취소)
+    pub fn undo<B: TextBuffer>(&mut self, buf: &mut B) {
+        self.commit();
+        self.history.undo(buf);
+    }
+
+    /// 다시 실행 (Ctrl+Y, Ctrl+Shift+Z)
+    pub fn redo<B: TextBuffer>(&mut self, buf: &mut B) {
+        self.commit();
+        self.history.redo(buf);
     }
 
     /// 다음 WM_CHAR를 한 번 삼키도록 표시한다 (키다운에서 직접 처리한 키).
@@ -273,6 +315,7 @@ impl InputController {
     fn ctrl_backspace<B: TextBuffer>(&mut self, buf: &mut B) {
         // 일반 에디터처럼 조합 중인 글자를 확정한 뒤 그 글자를 포함한 단어를 지운다
         self.commit();
+        self.history.before_edit(buf, EditKind::Single);
 
         let (start, end) = buf.selection();
         if start != end {
@@ -298,6 +341,7 @@ impl InputController {
     /// 붙여넣기: 조합을 확정한 뒤 개행을 CRLF로 맞춰 넣는다.
     pub fn paste<B: TextBuffer>(&mut self, buf: &mut B, text: &str) {
         self.commit();
+        self.history.before_edit(buf, EditKind::Single);
         buf.replace_selection(&normalize_newlines(text));
     }
 
@@ -356,6 +400,28 @@ impl InputController {
             return KeyResult::Handled;
         }
 
+        // EDIT 기본 되돌리기(한 단계뿐)로 넘기지 않는다
+        if ev.ctrl && (key == 'Z' as u32 || key == 'Y' as u32) {
+            if key == 'Y' as u32 || ev.shift {
+                self.redo(buf);
+            } else {
+                self.undo(buf);
+            }
+            self.suppress_next_char = true;
+            return KeyResult::Handled;
+        }
+
+        // 커서를 옮기면 입력 묶음을 끊는다
+        if (VK_PRIOR..=VK_DOWN).contains(&key) {
+            self.history.cut();
+        }
+
+        if key == VK_DELETE {
+            self.commit();
+            self.history.before_edit(buf, EditKind::Deleting);
+            return KeyResult::PassThrough;
+        }
+
         if ev.ctrl {
             self.commit();
             return KeyResult::PassThrough;
@@ -368,6 +434,8 @@ impl InputController {
 
         if key == VK_BACK {
             if self.composer.has_pending() {
+                // 조합 중 Backspace는 입력을 고치는 것이라 입력 묶음에 넣는다
+                self.history.before_edit(buf, EditKind::Typing);
                 self.backspace_composition(buf);
                 self.suppress_next_char = true;
                 return KeyResult::Handled;
@@ -382,6 +450,7 @@ impl InputController {
         }
 
         if let Some(eng_key) = map_physical_key_to_eng(key, ev.shift) {
+            self.history.before_edit(buf, EditKind::Typing);
             let (sel_start, sel_end) = buf.selection();
             if self.compose_start.is_none() || sel_start != sel_end {
                 self.start_composition_at_caret(buf);

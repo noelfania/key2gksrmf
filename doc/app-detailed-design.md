@@ -102,7 +102,7 @@ flowchart LR
 | 모듈 | 파일 | 역할 |
 |---|---|---|
 | 앱 진입점 | `src/main.rs` | `wnd_proc`, `edit_proc`(얇은 껍데기), 메시지 루프, 테마·DPI 적용, 단일 인스턴스 |
-| 입력 컨트롤러 | `src/input_controller.rs` | 키 이벤트 → 조합·편집 (`InputController`, `TextBuffer`), 테스트 하네스(`input_controller/tests.rs`) |
+| 입력 컨트롤러 | `src/input_controller.rs` | 키 이벤트 → 조합·편집 (`InputController`, `TextBuffer`), 되돌리기 기록(`input_controller/history.rs`), 테스트 하네스(`input_controller/tests.rs`) |
 | 시스템 테마 | `src/system_theme.rs` | 앱/작업 표시줄 라이트·다크, 강조색, 제목 표시줄 색, 다크 메뉴 허용 |
 | 앱 식별자 | `src/app_info.rs` | 앱 이름, 창/owner 클래스, mutex 이름, 타이틀, 단축키 표시 문자열 |
 | 트레이 | `src/tray_manager.rs` | 아이콘 등록·재등록, 테마·DPI별 아이콘, 컨텍스트 메뉴, 창 표시/포커스 |
@@ -214,6 +214,7 @@ flowchart TD
 - `WM_ACTIVATE` 시 에디터에 자동 포커스 (Alt+Tab 복귀 후 즉시 타이핑 가능)
 - `Home`/`End`(+`Shift`): EDIT 기본은 Wrap으로 꺾인 시각행 기준이라 `InputController::home_end`가 직접 처리한다. 실제 행 시작(앞의 마지막 `\n` 뒤)·끝(뒤의 첫 `\r`)으로 가고, Shift면 기준점(캐럿이 아닌 쪽 끝)부터 선택한다. 캐럿 쪽 끝은 `EM_GETSEL`로 알 수 없어 `GetCaretPos`와 가까운 끝으로 판단한다 (`EditBuffer::caret`). `Ctrl+Home`/`Ctrl+End`는 EDIT 기본 동작
 - 붙여넣기: `edit_proc`가 `WM_PASTE`(Ctrl+V·우클릭 메뉴 모두)를 가로채 클립보드 `CF_UNICODETEXT`를 읽고 `InputController::paste`로 넣는다. EDIT는 CRLF만 줄바꿈으로 보여 주므로 `normalize_newlines`가 홀로 있는 LF·CR과 U+2028·U+2029를 CRLF로 바꾼다
+- 되돌리기: EDIT 기본 되돌리기는 한 단계뿐이라 `InputController`가 기록을 직접 갖는다 (`input_controller/history.rs`). 편집 묶음이 시작될 때 직전의 글 전체와 선택 영역을 저장한다(최대 200묶음). 입력은 띄어쓰기·탭·줄바꿈까지, 지우기(Backspace·Delete)는 연속으로 지운 만큼이 한 묶음이고, 붙여넣기·잘라내기·`Ctrl+Backspace`는 한 번이 한 묶음이다. 커서 이동·클릭·선택 영역 위 편집은 묶음을 끊는다. `Ctrl+Z` 되돌리기, `Ctrl+Y`·`Ctrl+Shift+Z` 다시 실행, 우클릭 메뉴의 실행 취소(`WM_UNDO`·`EM_UNDO`)도 같은 기록을 쓴다. 되돌릴 때는 바뀐 가운데 부분만 `EM_REPLACESEL`로 바꿔 넣어 스크롤을 지킨다. 기록 지점과 이유는 [12-multi-step-undo.md](issues/12-multi-step-undo.md)
 - 탭 너비: `EM_SETTABSTOPS`로 탭 간격을 현재 폰트의 공백 4개 너비로 맞춘다 (`apply_tab_width`, 폰트 적용마다 재호출). 탭은 고정 폭이 아니라 다음 탭 위치까지 띄운다
 
 #### 탭(→)·개행(↵) 표시
@@ -350,6 +351,7 @@ flowchart TD
     altCheck -->|No| ctrlCheck{Ctrl?}
     ctrlCheck -->|Ctrl+A| selectAll[SelectAll]
     ctrlCheck -->|Ctrl+Backspace| deleteWord[CommitThenDeleteWord]
+    ctrlCheck -->|Ctrl+Z / Ctrl+Y| undoRedo[CommitThenUndoRedo]
     ctrlCheck -->|Other Ctrl| defaultEdit[Default EDIT]
     ctrlCheck -->|No| modeCheck{Han mode?}
     modeCheck -->|Yes| mapKey[map_physical_key_to_eng]

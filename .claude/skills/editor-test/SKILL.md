@@ -35,7 +35,7 @@ expect: 가나|라
 - **keys**
   - `a`~`z`: 물리키. 한 모드면 두벌식으로 조합된다. `A`~`Z`: Shift+키. 숫자, 공백, 기호는 그대로 입력된다.
   - `{Space} {Enter} {Tab} {BS} {Del} {Left} {Right} {Up} {Down} {Home} {End}`
-  - `{F1}`: 한/영 전환. `{Ctrl+A}` `{Ctrl+BS}` `{Ctrl+X}`: Ctrl 조합. `{Alt+X}`: Alt 조합.
+  - `{F1}`: 한/영 전환. `{Ctrl+A}` `{Ctrl+BS}` `{Ctrl+Z}` `{Ctrl+Y}`: Ctrl 조합. `{Ctrl+Shift+Z}`: Ctrl+Shift 조합. `{Alt+X}`: Alt 조합.
   - `{Click:N}`: UTF-16 위치 N을 마우스로 클릭. `{Paste:텍스트}`: Ctrl+V 붙여넣기. `{{`: 문자 `{`.
   - 한글이나 이모지를 직접 입력하는 키는 없다. 그런 텍스트는 `start:`나 `{Paste:...}`로 넣는다.
 - 위치와 길이는 EDIT과 같이 **UTF-16 단위**다(이모지 = 2, 줄바꿈 = 2).

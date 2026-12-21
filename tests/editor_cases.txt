@@ -11,7 +11,7 @@
 #               마커가 없으면 캐럿은 문서 끝
 # 키:  a~z  물리키 (한 모드면 두벌식 조합)      A~Z  Shift+키      0~9 공백 기호  그대로
 #      {Space} {Enter} {Tab} {BS} {Del} {Left} {Right} {Up} {Down} {Home} {End}
-#      {F1} 한/영 전환   {Ctrl+A} {Ctrl+BS} {Ctrl+X}   {Alt+X}
+#      {F1} 한/영 전환   {Ctrl+A} {Ctrl+BS} {Ctrl+X} {Ctrl+Shift+X}   {Alt+X}
 #      {Click:N} 마우스로 UTF-16 위치 N 클릭   {Paste:텍스트} Ctrl+V 붙여넣기   {{ 는 문자 {
 
 # ---------- 기본 조합 ----------
@@ -208,3 +208,81 @@ expect: a\nb\nc|
 [Alt+문자는 글자를 넣지 않음]
 keys: gks{Alt+K}
 expect: 한|
+
+# ---------- 되돌리기 (Ctrl+Z) / 다시 실행 (Ctrl+Y, Ctrl+Shift+Z) ----------
+# 띄어쓰기·줄바꿈까지가 한 묶음. 커서를 옮기거나 입력↔지우기가 바뀌면 묶음이 나뉜다.
+
+[Ctrl+Z는 낱말 하나를 되돌림]
+keys: gksrmf dkssud{Ctrl+Z}
+expect: 한글 |
+
+[Ctrl+Z를 거듭 누르면 계속 과거로]
+keys: gksrmf dkssud{Ctrl+Z}{Ctrl+Z}
+expect: |
+
+[조합 중 Ctrl+Z는 조합 중인 글자까지 되돌림]
+keys: gksrm{Ctrl+Z}
+expect: |
+
+[줄바꿈까지 한 묶음]
+keys: gks{Enter}rmf{Ctrl+Z}
+expect: 한\n|
+
+[영문도 낱말 단위]
+keys: {F1}hello world{Ctrl+Z}
+expect: hello |
+
+[되돌릴 것이 없으면 그대로]
+start: 가|
+keys: {Ctrl+Z}
+expect: 가|
+
+[Ctrl+Y로 다시 실행]
+keys: gksrmf dkssud{Ctrl+Z}{Ctrl+Z}{Ctrl+Y}
+expect: 한글 |
+
+[Ctrl+Shift+Z로 다시 실행]
+keys: gksrmf dkssud{Ctrl+Z}{Ctrl+Z}{Ctrl+Shift+Z}{Ctrl+Shift+Z}
+expect: 한글 안녕|
+
+[되돌린 뒤 새로 입력하면 다시 실행할 것이 없음]
+keys: gks rk{Ctrl+Z}sk{Ctrl+Y}
+expect: 한 나|
+
+[커서를 옮기면 묶음이 나뉨]
+keys: rk{Left}sk{Ctrl+Z}
+expect: |가
+
+[Backspace 연속은 한 묶음]
+start: 가나다|
+keys: {BS}{BS}{Ctrl+Z}
+expect: 가나다|
+
+[입력과 지우기는 따로 되돌림]
+start: 가|
+keys: {F1}xy{BS}{Ctrl+Z}
+expect: 가xy|
+
+[입력과 지우기를 차례로 되돌림]
+start: 가|
+keys: {F1}xy{BS}{Ctrl+Z}{Ctrl+Z}
+expect: 가|
+
+[Delete 되돌리기]
+start: 가|나다
+keys: {Del}{Ctrl+Z}
+expect: 가|나다
+
+[붙여넣기 되돌리기]
+keys: rk{Paste:abc}{Ctrl+Z}
+expect: 가|
+
+[Ctrl+BS 되돌리기]
+start: 입력한다? 입|
+keys: {Ctrl+BS}{Ctrl+Z}
+expect: 입력한다? 입|
+
+[선택 덮어쓰기를 되돌리면 선택도 돌아옴]
+start: 가[나다]라
+keys: rk{Ctrl+Z}
+expect: 가[나다]라
