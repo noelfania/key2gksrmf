@@ -38,7 +38,9 @@ jobs:
         shell: pwsh
         run: |
           $zip = "key2gksrmf-$env:TAG-win64.zip"
-          Compress-Archive -Path "target/release/key2gksrmf.exe" -DestinationPath $zip
+          # 내장 사전(CC BY-SA, Unicode)의 출처와 라이선스를 함께 배포한다
+          Copy-Item assets/dict/LICENSE.md target/release/DICTIONARY-LICENSE.md
+          Compress-Archive -Path "target/release/key2gksrmf.exe", "target/release/DICTIONARY-LICENSE.md" -DestinationPath $zip
           echo "ZIP_NAME=$zip" >> $env:GITHUB_ENV
 
       - name: Extract release notes from CHANGELOG.md

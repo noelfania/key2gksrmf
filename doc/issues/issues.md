@@ -23,6 +23,7 @@ key2gksrmf를 만들면서 마주한 문제, 검토, 해결 여부를 모아 둔
 | [04-embedded-korean-font.md](04-embedded-korean-font.md) | 한글 폰트 없는 환경 대비 Pretendard Regular 내장 |
 | [05-ui-window-behavior.md](05-ui-window-behavior.md) | 캐럿, 스크롤바, 작업 표시줄, 트레이, 상태바 등 UI |
 | [10-drawing-canvas-tracing.md](10-drawing-canvas-tracing.md) | 그림판 모드, 종이만 투명하게 만드는 잉크 오버레이 |
+| [11-translate-lens.md](11-translate-lens.md) | 번역 렌즈(일본어·영어), 앱을 뺀 화면 캡처, 내장 사전 |
 | [12-multi-step-undo.md](12-multi-step-undo.md) | 한 단계뿐인 EDIT 되돌리기 → 여러 단계 되돌리기·다시 실행 |
 
 ### 검토

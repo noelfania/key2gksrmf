@@ -42,6 +42,7 @@ QWERTY 物理キーを二式（두벌식）ハングルにリアルタイム変�
 - 単語折り返し（Wrap）、Always on Top、行番号ガター
 - ウィンドウ透明度 0〜80%（透明時は背後の明るさに合わせてライト／ダーク配色を自動切り替え）
 - Windows のライト／ダークモードに追従（実行中の切り替えも即時反映）、高 DPI 対応
+- 翻訳レンズ（翻訳ボタン / `F2`）: 透明にしたウィンドウを日本語や英語の上に重ね、行にマウスを止めると、助詞を除いた名詞・動詞・形容詞を基本形と韓国語の意味で一覧表示。漢字を含む語には読みも付く（内蔵辞書・オフライン）
 - トレー常駐（閉じても終了せず非表示）、二重起動防止
 - 設定は exe と同じフォルダの `config.json` に保存
 
@@ -67,6 +68,7 @@ Type Hangul with physical QWERTY keys — no Korean IME required.
 初回実行時、exe と同じフォルダに `config.json` が作成されます。
 
 開発者向け（ビルド・リリース・Pages）: [doc/dev-guide.md](doc/dev-guide.md)  
-詳細設計・サービス仕様: [doc/app-detailed-design.md](doc/app-detailed-design.md)
+詳細設計・サービス仕様: [doc/app-detailed-design.md](doc/app-detailed-design.md)  
+内蔵辞書の出典とライセンス（韓国語版ウィクショナリー CC BY-SA 4.0、Unicode Unihan）: [assets/dict/LICENSE.md](assets/dict/LICENSE.md)
 
 

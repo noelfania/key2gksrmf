@@ -26,6 +26,7 @@
 - 단일 인스턴스(mutex), 전역 단축키 Ctrl+Alt+Shift+G 창 열기(기본 off)
 - 내장 한글 폰트 (Pretendard Regular)
 - Windows 표준 Unicode 클립보드 복사/붙여넣기
+- 번역 렌즈: 일본어·영어 → 한국어 (내장 사전, 오프라인)
 
 ### 1.3 Out-of-Scope
 
@@ -111,6 +112,11 @@ flowchart LR
 | 그림판 창 | `src/canvas_window.rs` | 캔버스(`k2g_canvas`), 잉크 오버레이(`k2g_ink_overlay`), 마우스·단축키 |
 | 그림 내보내기 | `src/canvas_export.rs` | 클립보드 `CF_DIB`, PNG 저장 |
 | 펜 팝업 | `src/pen_popup.rs` | 색·굵기 선택 |
+| 번역 렌즈 창 | `src/lens_window.rs` | 마우스 멈춤 감지, 작업 스레드, 결과 창(`k2g_lens`) |
+| 화면 글자 인식 | `src/screen_ocr.rs` | 캡처, 명암 보정, 내장 OCR, 줄 고르기, 후리가나 |
+| 일본어 풀이 | `src/ja_ko.rs` | 내장 사전, 활용 되돌리기, 조사, OCR 오인식 보정 (Win32 비의존) |
+| 영어 풀이 | `src/en_ko.rs` | 내장 사전, 구문 분석, 언어 구별, OCR 오인식 보정 (Win32 비의존) |
+| 한국어 활용 | `src/korean.rs` | 기본형 → 높임·과거·관형형 등, 받침에 맞는 조사 (Win32 비의존) |
 | 한글 엔진 | `src/hangul_engine.rs` | `HangulComposer`, `convert_eng_to_kor`, 조합 테이블 |
 | 설정 | `src/config_store.rs` | `config.json` 로드/저장 |
 | 시작 프로그램 | `src/startup_registry.rs` | `HKCU\...\Run` 등록/해제 |
@@ -191,11 +197,12 @@ flowchart TD
 | 탭 표시 (`→`, Segoe UI Symbol) | `IDC_SHOW_TABS` (2007) | 켜짐 표시는 Wrap과 같음. 설정 `show_tabs` |
 | 개행 표시 (`↵`, Segoe UI Symbol) | `IDC_SHOW_NEWLINES` (2008) | 설정 `show_newlines` |
 | Wrap (↵ `E751`) + `Alt+Z` 배지 | `IDC_WORD_WRAP_CHECK` (2004) | 켜짐: 옅은 강조색 배경 + 강조색 아이콘 |
+| 번역 렌즈 | `IDC_LENS` (2016) | `F2`와 같다. 켜짐 여부는 저장하지 않는다 |
 | 그림판 (붓 `E771`) | `IDC_DRAW_MODE` (2009) | 에디터 ↔ 그림판 전환. 두 모드에서 같은 자리에 있다 |
 | 투명도 (`E793`) | `IDC_OPACITY_BUTTON` (2006) | 슬라이더 팝업 토글. 투명도 > 0이면 켜짐 표시, 툴팁에 현재 % |
 | 항상 위 (핀 `E718`/`E840`) | `IDC_ALWAYS_ON_TOP_CHECK` (2001) | 트레이 메뉴와 동기화 |
 
-- 그림판 모드에서는 글 입력용 버튼(한/A·탭·개행·Wrap) 대신 왼쪽에 펜(2010)·지우개(2011)·손(2015)·색/굵기(2012)·복사(2013)·저장(2014)을 보여 준다. `ToolbarLayout::rect`가 안 보이는 버튼에 None을 돌려주므로 hit test·툴팁도 함께 빠진다
+- 그림판 모드에서는 글 입력용 버튼(한/A·탭·개행·Wrap·번역 렌즈) 대신 왼쪽에 펜(2010)·지우개(2011)·손(2015)·색/굵기(2012)·복사(2013)·저장(2014)을 보여 준다. `ToolbarLayout::rect`가 안 보이는 버튼에 None을 돌려주므로 hit test·툴팁도 함께 빠진다
 - 상태는 `editor_window::toolbar_set_state(ToolbarFlags { .. })`로 반영 (`main::sync_toolbar`)
 - hover/press는 `TrackMouseEvent`·`SetCapture`로 추적, 눌렀다 같은 영역에서 떼면 실행
 - 창이 좁아 모두 들어가지 않으면 단축키 배지부터 숨긴다 (툴팁에는 계속 단축키 표시)
@@ -283,6 +290,25 @@ flowchart TD
 - 도구는 펜(`P`)·지우개(`E`)·손(`H`). 손 도구는 왼쪽 드래그를 캔버스 이동(`Drag::Pan`, Space+드래그와 같은 경로)으로 쓴다. 이동은 실행 취소 대상이 아니다
 - 그리는 중에는 새 선분만 덧그리고, 펜을 떼면 `GdipDrawCurve`로 매끄럽게 다시 그린다. 지우개 드래그 한 번은 실행 취소 한 단계다
 - 내보내기: 그린 영역 + 여백 16px을 흰 배경 24bpp로 그린다. 한 변 30,000px 또는 1억 픽셀을 넘으면 알리고 중단한다
+
+#### 번역 렌즈 (`lens_window.rs`, `screen_ocr.rs`, `ja_ko.rs`, `en_ko.rs`)
+
+- 흐름: 마우스가 0.3초 멈춤 → 마우스 위아래 64px 띠 캡처 → 명암 보정 → 3배 확대 → OCR → 마우스가 놓인 줄 → 언어 구별 → 낱말 풀이(한자가 든 일본어 낱말은 읽는 법도) → 원문 줄 바로 아래에 결과 창(아래 공간이 모자라면 위). 보통 멈춘 뒤 0.2초 안에 나온다
+- UI 스레드는 50ms 타이머로 마우스만 본다. 나머지는 작업 스레드가 하고 `WM_LENS_RESULT`로 돌려준다. 요청 번호가 최신이 아니면 결과를 버린다. 렌즈를 끄면 채널이 닫혀 스레드도 끝난다
+- **앱을 뺀 화면 캡처**: 캡처하는 동안에만 보이는 창들에 `WDA_EXCLUDEFROMCAPTURE`를 걸고 `DwmFlush` 후 `BitBlt`한다. 계속 걸어 두면 사용자의 스크린샷에서도 앱이 사라진다
+- 명암 보정: 흑백으로 바꿔 양 끝 0.5%를 뺀 범위를 0~255로 벌린다. 옅은 글자의 인식률이 크게 오른다
+- OCR은 `Windows.Media.Ocr`(일본어나 영어 언어 기능 필요), 후리가나는 `Windows.Globalization.JapanesePhoneticAnalyzer`. 후자는 STA에서만 동작하므로 작업 스레드를 STA로 초기화한다
+- 줄 구분은 OCR 결과 대신 글자 위치로 다시 묶고, 줄 높이의 1.5배 넘게 벌어진 곳에서 끊는다
+- 언어 구별(`en_ko::is_english`): 가나·한자가 없고 알파벳이 있으면 영어다. 아이콘을 한자 한 글자로 잘못 읽는 일이 있어 한 글자까지는 봐준다
+- 영어 읽기: 영어 인식이 설치되어 있으면 그것으로 다시 읽는다. 없으면 일본어 인식으로 확대 배율을 바꿔 가며 같은 결과가 두 번 나올 때까지(최대 4번) 읽고, 끝내 다르면 아는 낱말이 가장 많은 것을 쓴다(`legibility`)
+- 렌즈는 문장 대신 **낱말 풀이 목록**을 보여 준다(`ja_ko::glosses`, `en_ko::glosses` → `Gloss { word, meaning }`). 조사·する·지시어(일본어), 기능어·숫자·이름(영어)은 빼고, 내용어를 기본형과 사전 뜻으로 원문 순서대로 한 번씩 늘어놓는다. 결과 창은 원문 열(+읽는 법) | 뜻 열의 표다
+- 일본어 풀이는 아래 문장 분석과 같은 루프(`analyze`)에서 찾은 낱말의 `Match::head`(기본형, 사전 뜻)를 모은다. 활용형은 `AUX`로 찾은 기본형, 한자음으로 읽은 낱말은 두음법칙을 쓴 꼴, 앞 낱말에 붙는 한 글자 한자(列 + 車)는 앞 풀이에 이어 붙인다. 가나에 붙지 않은 한자 덩어리가 사전 낱말로 다 나뉘지 않으면 한글을 잘못 읽은 것으로 보고 풀지 않는다(`garbled_run`). 일본어 줄 속 영문 덩어리는 `en_ko::glosses`로 푼다. 일본어 글자의 절반 이상을 짐작(한자음, 두 글자 이하 가타카나 소리, 모르는 글자)으로 읽은 줄은 한국어를 잘못 읽은 것으로 보고 일본어 풀이를 버린다(`Match::guessed`)
+- 영어 풀이는 문장 분석을 쓰지 않는다. 토큰마다 여러 낱말 구절(`sign in`, 동사 원형으로도 찾음) → 낱말 그대로 → 명사 단수형 → 동사 원형 → 비교급 순으로 찾고, 손으로 고른 뜻(`en_extra.tsv`)이 있는 쪽을 앞세운다(`found` → find). 조각 첫머리의 `MOSTLY_VERBS`나 조동사·to·주어 뒤에서는 동사 뜻을 먼저 본다. 뜻 앞의 조사(`에 문의하다`)는 뗀다
+- 문장 번역(`translate`)은 지금 렌즈에서 쓰지 않고 시험(`tests/*_ko_cases.txt`)에서만 쓴다. 아래 두 항목은 그 문장 번역에 대한 설명이다
+- 영어 문장 풀이: 어순이 달라 낱말을 차례로 옮길 수 없다. 낱말 위치마다 가능한 명사구·동사구·전치사구를 모두 만들어(끝 위치마다 비용이 가장 낮은 것 하나) 조각 전체가 맞는 문형을 고른다. 비용이 낱말 수 + 4를 넘으면 문장으로 보지 않고 구절별로 늘어놓는다. 주소·코드·제품 이름뿐인 줄은 띄우지 않는다
+- 일본어 낱말 찾기는 가장 긴 낱말부터 한다. 보충 사전(`ja_extra.tsv`) → 낱말 사전(`ja_words.tsv`) → 한자음(`ja_hanja.tsv`, 두음법칙) → 가타카나 한글 표기 → 원문. 활용형은 어미 표(`AUX`)로 기본형을 찾고, 같은 어미에 맞는 한국어 꼴을 `korean.rs`가 만든다
+- 풀이를 고칠 때는 `ja_extra.tsv`·`en_extra.tsv`에 낱말을 더하고 `tests/ja_gloss_cases.txt`·`tests/en_gloss_cases.txt`(낱말 풀이)나 `tests/ja_ko_cases.txt`·`tests/en_ko_cases.txt`(문장 번역)에 사례를 적는다. `*_words.tsv`와 `ja_hanja.tsv`는 `assets/dict/make_dict.py`가 만드는 파일이라 직접 고치지 않는다
+- 결과 창은 메인 창이 소유하고 마우스를 통과시킨다. 줄을 벗어나거나 창이 움직이거나 숨으면 사라진다. 그림판으로 바꾸면 렌즈가 꺼진다
 
 ### 5.5 트레이
 
@@ -444,6 +470,8 @@ flowchart TD
 - **에디터 시나리오** `tests/editor_cases.txt`: 시작 상태·키 입력·기대 결과를 적은 케이스를 **메모리 버퍼**와 **실제 Win32 EDIT**(숨김 창, 운영과 같은 `create_edit_control`) 양쪽에서 실행. 조합·Backspace·F1·캐럿 이동·클릭·붙여넣기·선택 덮어쓰기·Ctrl+BS·Alt 키 포함
 - 긴 문서(4만 자)에서 계속 입력되는지 (실제 EDIT)
 - `config_store`: 색상 파싱, 기본값, 이전 기본값 마이그레이션
+- **일본어·영어 풀이** `tests/ja_ko_cases.txt`, `tests/en_ko_cases.txt`: 원문과 기대하는 한국어. 다른 영어 글을 넣어 보려면 `EN_KO_FILE=글.txt cargo test try_file -- --ignored --nocapture`
+- `korean`: 불규칙 활용, 조사 선택. `screen_ocr`: 줄 고르기, 명암 보정. 실제 화면·OCR을 쓰는 `live_ocr`은 `cargo test live_ocr -- --ignored`로 따로 실행한다
 - 입력 코드를 고친 뒤에는 `/editor-test` 스킬(`.claude/skills/editor-test/SKILL.md`)로 실행·보고
 
 ### 10.2 빌드
@@ -477,6 +505,7 @@ cargo build --release
 | 시작 프로그램 | `src/startup_registry.rs` |
 | 내장 폰트 | `src/font_manager.rs` |
 | 폰트 에셋 | `assets/fonts/Pretendard-Regular.ttf`, `OFL.txt` |
+| 일본어·영어 사전 | `assets/dict/*.tsv`, `make_dict.py`, `LICENSE.md` |
 | 아이콘·매니페스트 | `assets/icons/`, `assets/app.manifest` (빌드 시 embed-resource) |
 
 ---

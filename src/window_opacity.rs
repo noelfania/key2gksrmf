@@ -173,6 +173,10 @@ pub unsafe fn toggle_slider(owner: HWND, anchor: RECT, value: u8, on_change: OnC
     let _ = SetFocus(trackbar);
 }
 
+pub unsafe fn is_open() -> bool {
+    G_POPUP.is_some()
+}
+
 /// 팝업을 닫는다. `commit`이 false(Esc)면 연 시점의 투명도로 되돌린다.
 pub unsafe fn close_slider(commit: bool) {
     let Some(popup) = G_POPUP.take() else {

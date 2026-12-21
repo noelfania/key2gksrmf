@@ -1,5 +1,5 @@
 // 에디터 창 생성 및 리사이즈/스크롤 관리 모듈
-// 상단바(한/A 세그먼트·Wrap·투명도·항상 위)·행 번호 거터·EDIT 컨트롤, 라이트/다크 팔레트, DPI 배율
+// 상단바(한/A 세그먼트·Wrap·번역 렌즈·투명도·항상 위)·행 번호 거터·EDIT 컨트롤, 라이트/다크 팔레트, DPI 배율
 
 use windows::{
     core::*,
@@ -50,6 +50,7 @@ pub const IDC_COPY_IMAGE: u32 = 2013;
 pub const IDC_SAVE_IMAGE: u32 = 2014;
 // 커서 상수 IDC_HAND와 겹치지 않게 이름을 달리한다
 pub const IDC_HAND_TOOL: u32 = 2015;
+pub const IDC_LENS: u32 = 2016;
 
 // ---------- DPI 배율 (치수는 모두 96 DPI 기준 값) ----------
 
@@ -84,8 +85,8 @@ pub unsafe fn gutter_width() -> i32 {
 
 /// 상단바 컨트롤이 겹치지 않는 최소 클라이언트 폭 (배지는 숨겨진 상태 기준).
 pub unsafe fn min_client_width() -> i32 {
-    // 한/A 세그먼트 + 버튼 6개(탭·개행·Wrap·그림판·투명도·항상 위)
-    let text_mode = TB_MARGIN + SEG_CELL_W * 2 + 16 + (BTN_W + BTN_GAP) * 5 + BTN_W + TB_MARGIN;
+    // 한/A 세그먼트 + 버튼 7개(탭·개행·Wrap·번역·그림판·투명도·항상 위)
+    let text_mode = TB_MARGIN + SEG_CELL_W * 2 + 16 + (BTN_W + BTN_GAP) * 6 + BTN_W + TB_MARGIN;
     // 왼쪽 그리기 버튼 6개 + 오른쪽 공용 버튼 3개(그림판·투명도·항상 위)
     let drawing_mode = TB_MARGIN + (BTN_W + BTN_GAP) * 6 + 16 + (BTN_W + BTN_GAP) * 2 + BTN_W + TB_MARGIN;
     px(text_mode.max(drawing_mode))
@@ -382,6 +383,7 @@ const GLYPH_ERASER: &str = "\u{E75C}";
 const GLYPH_HAND: &str = "\u{F271}";
 const GLYPH_COPY: &str = "\u{E8C8}";
 const GLYPH_SAVE: &str = "\u{E74E}";
+const GLYPH_LENS: &str = "\u{F2B7}";
 // 탭·개행 표시 기호 (상단바 버튼과 에디터 표시에 같이 쓴다, Segoe UI Symbol)
 const MARK_TAB: &str = "→";
 const MARK_NEWLINE: &str = "↵";
@@ -403,9 +405,10 @@ enum Part {
     PenStyle,
     Copy,
     Save,
+    Lens,
 }
 
-const ALL_PARTS: [Part; 15] = [
+const ALL_PARTS: [Part; 16] = [
     Part::Han,
     Part::Eng,
     Part::ModeBadge,
@@ -421,6 +424,7 @@ const ALL_PARTS: [Part; 15] = [
     Part::PenStyle,
     Part::Copy,
     Part::Save,
+    Part::Lens,
 ];
 
 struct ToolbarState {
@@ -442,6 +446,7 @@ static mut G_TOOLBAR: ToolbarState = ToolbarState {
         tool: Tool::Pen,
         pen_color: rgb(0x000000),
         pen_width: 1,
+        lens: false,
     },
     hover: None,
     pressed: None,
@@ -542,6 +547,7 @@ struct ToolbarLayout {
     newlines: RECT,
     wrap: RECT,
     wrap_badge: Option<RECT>,
+    lens: RECT,
     draw: RECT,
     opacity: RECT,
     pin: RECT,
@@ -567,6 +573,7 @@ impl ToolbarLayout {
             Part::Tabs => Some(self.tabs),
             Part::Newlines => Some(self.newlines),
             Part::Wrap => Some(self.wrap),
+            Part::Lens => Some(self.lens),
             Part::Draw => Some(self.draw),
             Part::Opacity => Some(self.opacity),
             Part::Pin => Some(self.pin),
@@ -602,14 +609,15 @@ unsafe fn toolbar_layout(width: i32) -> ToolbarLayout {
     let wrap_full_w = btn_w + wrap_badge_w + px(4);
     // 배지까지 모두 들어갈 폭이 아니면 배지를 숨긴다
     let needed = margin * 2 + cell_w * 2 + px(BADGE_GAP) + mode_badge_w + px(16)
-        + wrap_full_w + (px(BTN_GAP) + btn_w) * 5;
+        + wrap_full_w + (px(BTN_GAP) + btn_w) * 6;
     let show_badges = width >= needed;
 
     let pin = rect_xywh(width - margin - btn_w, y, btn_w, ctrl_h);
     let wrap_w = if show_badges { wrap_full_w } else { btn_w };
     let opacity = rect_xywh(pin.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
     let draw = rect_xywh(opacity.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
-    let wrap = rect_xywh(draw.left - px(BTN_GAP) - wrap_w, y, wrap_w, ctrl_h);
+    let lens = rect_xywh(draw.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
+    let wrap = rect_xywh(lens.left - px(BTN_GAP) - wrap_w, y, wrap_w, ctrl_h);
     let newlines = rect_xywh(wrap.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
     let tabs = rect_xywh(newlines.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
 
@@ -627,6 +635,7 @@ unsafe fn toolbar_layout(width: i32) -> ToolbarLayout {
         wrap,
         wrap_badge: show_badges
             .then(|| rect_xywh(wrap.left + btn_w - px(2), badge_y, wrap_badge_w, badge_h)),
+        lens,
         draw,
         opacity,
         pin,
@@ -664,6 +673,8 @@ pub struct ToolbarFlags {
     pub pen_color: COLORREF,
     /// 펜 굵기 (96 DPI 기준 px)
     pub pen_width: u8,
+    /// 번역 렌즈
+    pub lens: bool,
 }
 
 /// 버튼들의 상태를 상단바에 반영한다.
@@ -699,6 +710,7 @@ unsafe fn part_command(part: Part) -> u32 {
         Part::Tabs => IDC_SHOW_TABS,
         Part::Newlines => IDC_SHOW_NEWLINES,
         Part::Wrap => IDC_WORD_WRAP_CHECK,
+        Part::Lens => IDC_LENS,
         Part::Draw => IDC_DRAW_MODE,
         Part::Opacity => IDC_OPACITY_BUTTON,
         Part::Pin => IDC_ALWAYS_ON_TOP_CHECK,
@@ -947,6 +959,7 @@ unsafe fn paint_toolbar(hwnd: HWND) {
             (Part::Tabs, flags.tabs),
             (Part::Newlines, flags.newlines),
             (Part::Wrap, flags.wrap),
+            (Part::Lens, flags.lens),
             (Part::Draw, flags.drawing),
             (Part::Opacity, flags.transparency > 0),
             (Part::Pin, flags.topmost),
@@ -1018,6 +1031,7 @@ unsafe fn paint_toolbar(hwnd: HWND) {
             draw_text_centered(hdc, fonts.symbol, MARK_TAB, layout.tabs, on_off(flags.tabs));
             draw_text_centered(hdc, fonts.symbol, MARK_NEWLINE, layout.newlines, on_off(flags.newlines));
             icon(GLYPH_WRAP, RECT { right: layout.wrap.left + px(BTN_W), ..layout.wrap }, flags.wrap);
+            icon(GLYPH_LENS, layout.lens, flags.lens);
         }
         icon(GLYPH_DRAW, layout.draw, flags.drawing);
         icon(GLYPH_OPACITY, layout.opacity, flags.transparency > 0);
@@ -1048,6 +1062,7 @@ unsafe fn part_tooltip(part: Part) -> String {
         Part::Tabs => format!("Show tabs  ({MARK_TAB})"),
         Part::Newlines => format!("Show line breaks  ({MARK_NEWLINE})"),
         Part::Wrap => format!("Word wrap  ({})", app_info::SHORTCUT_WORD_WRAP),
+        Part::Lens => format!("Translate lens: hover over a Japanese or English line  ({})", app_info::SHORTCUT_LENS),
         Part::Draw if G_TOOLBAR.flags.drawing => "Back to text editor".to_string(),
         Part::Draw => "Drawing canvas".to_string(),
         Part::Opacity => format!("Transparency  ({}%)", G_TOOLBAR.flags.transparency),
