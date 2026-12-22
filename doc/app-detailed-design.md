@@ -435,6 +435,7 @@ flowchart TD
 - 경로: 실행 파일과 같은 디렉터리의 `config.json`
 - 저장 시점: 항상 위/시작 시 기동/Wrap/전역 단축키/탭·개행 표시 토글, 위치·크기는 창 숨김·이동·크기 조절 종료(`WM_EXITSIZEMOVE`)·Windows 세션 종료(`WM_ENDSESSION`)·destroy 시
 - 창 위치는 `GetWindowRect` 화면 좌표로 저장한다 (시작 시 `CreateWindowExW`에 그대로 넘김). `rcNormalPosition`은 작업 영역 좌표라 최소화 중일 때만 쓴다
+- 쓰기: `config.json.tmp`에 쓰고 `sync_all`로 디스크까지 내린 뒤 `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`로 바꿔 넣는다. 종료가 깨끗이 끝나지 않아(Kernel-Power 41) 디스크 캐시가 버려져도 마지막으로 저장한 위치가 남는다
 - 파싱 실패: `.json.bak` 백업 후 기본값
 
 ---
