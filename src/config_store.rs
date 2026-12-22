@@ -2,7 +2,11 @@
 // 실행 파일과 같은 디렉터리의 config.json을 사용한다
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::io::Write;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use windows::core::PCWSTR;
+use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowSize {
@@ -266,17 +270,64 @@ pub fn load() -> AppConfig {
 }
 
 /// 설정을 파일에 저장한다. 실패 시 false 반환.
+/// 종료가 정상적으로 끝나지 않아 디스크 캐시가 버려져도 직전 설정이 남도록,
+/// 임시 파일에 쓰고 디스크까지 내린 뒤 기존 파일과 바꾼다.
 pub fn save(cfg: &AppConfig) -> bool {
+    let Ok(text) = serde_json::to_string_pretty(cfg) else {
+        return false;
+    };
     let path = config_path();
-    match serde_json::to_string_pretty(cfg) {
-        Ok(text) => std::fs::write(&path, text).is_ok(),
-        Err(_) => false,
+    let tmp = path.with_extension("json.tmp");
+    if write_durable(&tmp, text.as_bytes()).is_err() || !replace_durable(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
     }
+    true
+}
+
+fn write_durable(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(data)?;
+    file.sync_all()
+}
+
+/// `from`을 `to`로 바꿔 넣고, 이름 바꾸기까지 디스크에 기록된 뒤 돌아온다
+fn replace_durable(from: &Path, to: &Path) -> bool {
+    let from = to_wide_path(from);
+    let to = to_wide_path(to);
+    unsafe {
+        MoveFileExW(
+            PCWSTR(from.as_ptr()),
+            PCWSTR(to.as_ptr()),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+        .is_ok()
+    }
+}
+
+fn to_wide_path(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_durable_replace_overwrites_existing_file() {
+        let dir = std::env::temp_dir().join(format!("key2gksrmf-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("config.json");
+        let tmp = dir.join("config.json.tmp");
+        std::fs::write(&target, "old").unwrap();
+
+        write_durable(&tmp, b"new").unwrap();
+        assert!(replace_durable(&tmp, &target));
+
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        assert!(!tmp.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn test_parse_hex_color_valid() {
