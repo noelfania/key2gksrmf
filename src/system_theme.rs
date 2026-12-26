@@ -9,8 +9,9 @@ use windows::{
     },
 };
 
+use crate::config_store::ThemeMode;
+
 const PERSONALIZE_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
-const DWM_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\DWM");
 const ACCENT_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent");
 
 // Windows 11 기본 강조색 (레지스트리 값이 없을 때)
@@ -40,7 +41,7 @@ pub fn taskbar_is_light() -> bool {
 }
 
 /// 앱 창이 라이트 테마인지 ("앱 모드")
-pub fn apps_are_light() -> bool {
+fn apps_are_light() -> bool {
     // 디버그 빌드 확인용: KEY2GKSRMF_THEME=dark|light 로 시스템 설정 대신 강제
     #[cfg(debug_assertions)]
     if let Ok(forced) = std::env::var("KEY2GKSRMF_THEME") {
@@ -49,14 +50,13 @@ pub fn apps_are_light() -> bool {
     read_dword(PERSONALIZE_KEY, w!("AppsUseLightTheme")).map_or(true, |v| v != 0)
 }
 
-/// "제목 표시줄 및 창 테두리에 강조색 표시"가 켜져 있는지
-pub fn caption_uses_accent() -> bool {
-    read_dword(DWM_KEY, w!("ColorPrevalence")).map_or(false, |v| v != 0)
-}
-
-/// 제목 표시줄에 칠해지는 강조색 (DWM AccentColor, 0xAABBGGRR)
-pub fn caption_accent_color() -> Option<COLORREF> {
-    read_dword(DWM_KEY, w!("AccentColor")).map(|v| COLORREF(v & 0x00FF_FFFF))
+/// 이 앱을 다크로 그릴지
+pub fn is_dark(mode: ThemeMode) -> bool {
+    match mode {
+        ThemeMode::System => !apps_are_light(),
+        ThemeMode::Light => false,
+        ThemeMode::Dark => true,
+    }
 }
 
 /// 컨트롤 강조색. Windows 11처럼 라이트는 Accent Dark 1, 다크는 Accent Light 2를 쓴다.
@@ -83,51 +83,28 @@ pub fn control_accent_color(dark: bool) -> COLORREF {
     COLORREF((b << 16) | (g << 8) | r)
 }
 
-/// 상대 휘도 기준으로 어두운 색인지
-pub fn is_dark_color(c: COLORREF) -> bool {
-    let r = (c.0 & 0xFF) as f32;
-    let g = ((c.0 >> 8) & 0xFF) as f32;
-    let b = ((c.0 >> 16) & 0xFF) as f32;
-    (0.299 * r + 0.587 * g + 0.114 * b) < 140.0
-}
-
-/// 창 제목 표시줄 배경이 어두운지 (창 아이콘을 흰 글자로 쓸지 결정)
-pub fn caption_is_dark() -> bool {
-    if !apps_are_light() {
-        return true;
-    }
-    if caption_uses_accent() {
-        if let Some(accent) = caption_accent_color() {
-            return is_dark_color(accent);
-        }
-    }
-    false
-}
-
 // uxtheme 비공개 API (Windows 10 1903+). 실패하면 메뉴만 라이트로 남는다.
 const UXTHEME_SET_PREFERRED_APP_MODE: u16 = 135;
 const UXTHEME_FLUSH_MENU_THEMES: u16 = 136;
 const APP_MODE_ALLOW_DARK: i32 = 1;
+const APP_MODE_FORCE_DARK: i32 = 2;
+const APP_MODE_FORCE_LIGHT: i32 = 3;
 
 unsafe fn uxtheme_ordinal(ordinal: u16) -> Option<unsafe extern "system" fn() -> isize> {
     let module = LoadLibraryW(w!("uxtheme.dll")).ok()?;
     GetProcAddress(module, PCSTR(ordinal as usize as *const u8))
 }
 
-/// 트레이 컨텍스트 메뉴 같은 Win32 팝업 메뉴가 시스템 앱 테마(다크)를 따르게 한다.
-pub unsafe fn allow_dark_menus() {
+/// 트레이 컨텍스트 메뉴 같은 Win32 팝업 메뉴를 앱 테마에 맞추고 메뉴 테마 캐시를 비운다.
+pub unsafe fn apply_menu_theme(mode: ThemeMode) {
     if let Some(f) = uxtheme_ordinal(UXTHEME_SET_PREFERRED_APP_MODE) {
         let set_preferred_app_mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(f);
-        // 디버그 빌드 확인용: KEY2GKSRMF_THEME=dark 이면 메뉴도 강제로 다크 (ForceDark = 2)
-        let force_dark = cfg!(debug_assertions)
-            && std::env::var("KEY2GKSRMF_THEME").is_ok_and(|v| v == "dark");
-        set_preferred_app_mode(if force_dark { 2 } else { APP_MODE_ALLOW_DARK });
+        set_preferred_app_mode(match mode {
+            ThemeMode::System => APP_MODE_ALLOW_DARK,
+            ThemeMode::Light => APP_MODE_FORCE_LIGHT,
+            ThemeMode::Dark => APP_MODE_FORCE_DARK,
+        });
     }
-    flush_menu_themes();
-}
-
-/// 테마 변경 후 메뉴 테마 캐시를 비운다.
-pub unsafe fn flush_menu_themes() {
     if let Some(f) = uxtheme_ordinal(UXTHEME_FLUSH_MENU_THEMES) {
         let flush: unsafe extern "system" fn() = std::mem::transmute(f);
         flush();

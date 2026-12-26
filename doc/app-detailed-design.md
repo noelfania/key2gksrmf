@@ -21,7 +21,7 @@
 - 입력 창 포커스 안에서 `WM_KEYDOWN` 물리키 → 두벌식 한글 완성형 조합
 - 한/영 모드 전환 (상단바 `한`|`A` 세그먼트 클릭, F1)
 - 상단바 Wrap 토글(Alt+Z), 항상 위 토글, 트레이 컨텍스트 메뉴
-- Windows 라이트/다크 테마·강조색 추종 (실행 중 전환 즉시 반영), 모니터별 DPI(PerMonitorV2)
+- Windows 라이트/다크 테마·강조색 추종 (실행 중 전환 즉시 반영), 트레이 메뉴에서 라이트/다크 직접 선택, 모니터별 DPI(PerMonitorV2)
 - 설정 영속화(JSON), 창 위치·크기 저장, 시작 프로그램 레지스트리 동기화
 - 단일 인스턴스(mutex), 전역 단축키 Ctrl+Alt+Shift+G 창 열기(기본 off)
 - 내장 한글 폰트 (Pretendard Regular)
@@ -104,7 +104,7 @@ flowchart LR
 |---|---|---|
 | 앱 진입점 | `src/main.rs` | `wnd_proc`, `edit_proc`(얇은 껍데기), 메시지 루프, 테마·DPI 적용, 단일 인스턴스 |
 | 입력 컨트롤러 | `src/input_controller.rs` | 키 이벤트 → 조합·편집 (`InputController`, `TextBuffer`), 되돌리기 기록(`input_controller/history.rs`), 테스트 하네스(`input_controller/tests.rs`) |
-| 시스템 테마 | `src/system_theme.rs` | 앱/작업 표시줄 라이트·다크, 강조색, 제목 표시줄 색, 다크 메뉴 허용 |
+| 시스템 테마 | `src/system_theme.rs` | 앱/작업 표시줄 라이트·다크, 강조색, 다크 메뉴 허용 |
 | 앱 식별자 | `src/app_info.rs` | 앱 이름, 창/owner 클래스, mutex 이름, 타이틀, 단축키 표시 문자열 |
 | 트레이 | `src/tray_manager.rs` | 아이콘 등록·재등록, 테마·DPI별 아이콘, 컨텍스트 메뉴, 창 표시/포커스 |
 | 에디터 창 | `src/editor_window.rs` | 팔레트, 상단바(`k2g_toolbar`)·거터(`k2g_gutter`)·EDIT 생성·리사이즈, DPI 배율 |
@@ -172,21 +172,22 @@ flowchart TD
 - 닫기·최소화: 트레이로 숨김 (종료 아님), 위치·크기 저장
 - 작업 표시줄: 미표시 (invisible owner 창 패턴)
 - 리사이즈: `WS_THICKFRAME`, 거터·에디터는 창 가장자리까지 여백 없이 배치
-- 최소 창 폭: 상단바 컨트롤이 겹치지 않도록 `WM_GETMINMAXINFO`로 제한 (`AdjustWindowRectExForDpi`)
+- 최소 창 폭: 상단바 컨트롤이 겹치지 않도록 `WM_GETMINMAXINFO`로 제한 (`AdjustWindowRectExForDpi`의 좌·우·아래 테두리만 더한다). 가장 좁을 때도 창을 끌 빈 곳 40px을 남긴다
+- 제목 표시줄 없음: `WM_NCCALCSIZE`에서 캡션 자리까지 클라이언트로 쓴다. 캡션 스타일은 남겨 그림자·둥근 모서리·시스템 메뉴를 유지한다. 상단바(`toolbar_wnd_proc`)는 버튼 밖에서 `HTTRANSPARENT`를 돌려주고, 메인 창(`caption_hit_test`)이 맨 위 4px은 크기 조절, 나머지는 `HTCAPTION`(이동·우클릭 시스템 메뉴)으로 처리한다
 - DPI: 매니페스트 PerMonitorV2. 치수는 96 DPI 기준 값을 `editor_window::px()`로 환산, `WM_DPICHANGED`에서 폰트·아이콘·레이아웃 재계산
-- 테마: `AppsUseLightTheme`에 따라 다크 제목 표시줄(`DWMWA_USE_IMMERSIVE_DARK_MODE`), 다크 팔레트, 다크 스크롤바·툴팁(`SetWindowTheme("DarkMode_Explorer")`). `WM_SETTINGCHANGE("ImmersiveColorSet")`·`WM_DWMCOLORIZATIONCOLORCHANGED`에서 즉시 재적용
-- 창 아이콘: 제목 표시줄이 어두우면(다크 모드 또는 어두운 강조색 제목 표시줄) 흰 '나'(102), 아니면 검은 '나'(101). `WM_SETICON`으로 DPI 크기에 맞춰 설정
-- 타이틀: `key2gksrmf 64bit {version}` (`app_info::window_title`). 제목 표시줄에는 아이콘만 보이고 글자는 그리지 않는다 (`SetWindowThemeAttribute`의 `WTNCA_NODRAWCAPTION`). 제목 문자열은 Alt+Tab·화면 낭독기용으로 남긴다
+- 테마: 트레이 메뉴에서 고른 `AppConfig.theme`(`system`·`light`·`dark`)을 따른다 (`system_theme::is_dark`). `system`(기본)이면 `AppsUseLightTheme`을 읽는다. 이에 따라 다크 창 테두리(`DWMWA_USE_IMMERSIVE_DARK_MODE`), 다크 팔레트, 다크 스크롤바·툴팁(`SetWindowTheme("DarkMode_Explorer")`). `WM_SETTINGCHANGE("ImmersiveColorSet")`·`WM_DWMCOLORIZATIONCOLORCHANGED`에서 즉시 재적용
+- 창 아이콘: 다크 모드면 흰 '나'(102), 아니면 검은 '나'(101). DPI 크기에 맞춰 `WM_SETICON`(Alt+Tab)과 상단바 왼쪽 끝(`set_app_icon`)에 같이 쓴다
+- 타이틀: `key2gksrmf 64bit {version}` (`app_info::window_title`). 화면에는 그리지 않고 Alt+Tab·화면 낭독기용으로만 쓴다
 - 단일 인스턴스: mutex `Local\\key2gksrmf_single_instance` (디버그 빌드는 `_debug` 접미사로 별도 인스턴스)
 
-### 5.2 상단바 (높이 36px @96DPI)
+### 5.2 상단바 (높이 32px @96DPI)
 
 커스텀 그리기 자식 창 `k2g_toolbar` 하나로 그린다 (메모리 DC 더블버퍼, 도형은 GDI+ 안티앨리어싱, 글자는 GDI ClearType). 테마 버튼 컨트롤을 쓰지 않으므로 다크 모드 색을 그대로 적용할 수 있다.
 
 ```
-╭────┬────╮ [F1]       ╭───╮╭───╮╭──────────╮╭───╮╭───╮
-│ 한 │ A  │            │ → ││ ↵ ││ ↵ [Alt+Z]││ ☼ ││ 📌│
-╰────┴────╯            ╰───╯╰───╯╰──────────╯╰───╯╰───╯
+   ╭────┬────╮ [F1]       ╭───╮╭───╮╭──────────╮╭───╮╭───╮
+나 │ 한 │ A  │  (창 끌기)  │ → ││ ↵ ││ ↵ [Alt+Z]││ ☼ ││ 📌│  ×
+   ╰────┴────╯            ╰───╯╰───╯╰──────────╯╰───╯╰───╯
 ```
 
 | 영역 | 클릭 시 `WM_COMMAND` | 설명 |
@@ -201,6 +202,7 @@ flowchart TD
 | 그림판 (붓 `E771`) | `IDC_DRAW_MODE` (2009) | 에디터 ↔ 그림판 전환. 두 모드에서 같은 자리에 있다 |
 | 투명도 (`E793`) | `IDC_OPACITY_BUTTON` (2006) | 슬라이더 팝업 토글. 투명도 > 0이면 켜짐 표시, 툴팁에 현재 % |
 | 항상 위 (핀 `E718`/`E840`) | `IDC_ALWAYS_ON_TOP_CHECK` (2001) | 트레이 메뉴와 동기화 |
+| 닫기 (`E8BB`) | `IDC_CLOSE` (2017) | `WM_CLOSE`로 트레이에 숨긴다. hover는 빨간 바탕. 두 모드에서 같은 자리에 있다 |
 
 - 그림판 모드에서는 글 입력용 버튼(한/A·탭·개행·Wrap·번역 렌즈) 대신 왼쪽에 펜(2010)·지우개(2011)·손(2015)·색/굵기(2012)·복사(2013)·저장(2014)을 보여 준다. `ToolbarLayout::rect`가 안 보이는 버튼에 None을 돌려주므로 hit test·툴팁도 함께 빠진다
 - 상태는 `editor_window::toolbar_set_state(ToolbarFlags { .. })`로 반영 (`main::sync_toolbar`)
@@ -325,6 +327,7 @@ Open key2gksrmf        Ctrl+Alt+Shift+G   ← 굵은 기본 항목, 창이 보�
 ──────────────────
 ✓ Always on Top
 ✓ Word Wrap            Alt+Z
+  Theme              ▸ • Use Windows Setting / Light / Dark
 ──────────────────
 ✓ Global Hotkey (Ctrl+Alt+Shift+G)
 ✓ Start with Windows
@@ -335,7 +338,7 @@ Exit
 
 - 단축키 텍스트는 탭 문자 뒤에 써서 오른쪽 정렬. Open 항목의 단축키는 전역 단축키가 켜져 있을 때만 표시
 - `TrackPopupMenu` 뒤 `PostMessage(WM_NULL)` (메뉴가 닫히지 않는 문제 방지)
-- 다크 메뉴: uxtheme ordinal 135 `SetPreferredAppMode(AllowDark)`, 테마 변경 시 136 `FlushMenuThemes`. 비공개 API라 실패해도 무시
+- 다크 메뉴: uxtheme ordinal 135 `SetPreferredAppMode`(시스템 따름은 AllowDark, 직접 고르면 ForceLight·ForceDark), 테마 변경 시 136 `FlushMenuThemes`. 비공개 API라 실패해도 무시
 - 아이콘: 작업 표시줄 테마(`SystemUsesLightTheme`)에 따라 검은/흰 '나', `LoadIconMetric(LIM_SMALL)`로 DPI 크기
 - 툴팁: `key2gksrmf 64bit {version}` (`app_info::window_title`, 입력 모드는 표시하지 않음)
 - 탐색기 재시작(`TaskbarCreated`) 시 아이콘 재등록
@@ -401,6 +404,7 @@ flowchart TD
 
 ```json
 {
+  "theme": "system",
   "always_on_top": false,
   "start_with_windows": false,
   "word_wrap": true,
@@ -425,6 +429,7 @@ flowchart TD
 ```
 
 - `x`, `y`는 optional. 없거나 유효 모니터 밖이면 `CW_USEDEFAULT`
+- `theme`: `system`(기본)·`light`·`dark`. 모르는 값은 `system`
 - `pen_color`(`#RRGGBB`)·`pen_width`(96 DPI 기준 px, 1~40): 그림판 펜. 색을 읽지 못하면 검은색
 - `word_wrap` 기본값: `true` (기존 config에 없으면 자동 줄바꿈)
 - `global_hotkey_open` 기본값: `false` (전역 단축키 미등록)
