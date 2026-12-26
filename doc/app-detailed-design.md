@@ -220,7 +220,7 @@ flowchart TD
 - 내장 폰트 `WM_SETFONT` 적용
 - `WM_ACTIVATE` 시 에디터에 자동 포커스 (Alt+Tab 복귀 후 즉시 타이핑 가능)
 - `Home`/`End`(+`Shift`): EDIT 기본은 Wrap으로 꺾인 시각행 기준이라 `InputController::home_end`가 직접 처리한다. 실제 행 시작(앞의 마지막 `\n` 뒤)·끝(뒤의 첫 `\r`)으로 가고, Shift면 기준점(캐럿이 아닌 쪽 끝)부터 선택한다. 캐럿 쪽 끝은 `EM_GETSEL`로 알 수 없어 `GetCaretPos`와 가까운 끝으로 판단한다 (`EditBuffer::caret`). `Ctrl+Home`/`Ctrl+End`는 EDIT 기본 동작
-- 붙여넣기: `edit_proc`가 `WM_PASTE`(Ctrl+V·우클릭 메뉴 모두)를 가로채 클립보드 `CF_UNICODETEXT`를 읽고 `InputController::paste`로 넣는다. EDIT는 CRLF만 줄바꿈으로 보여 주므로 `normalize_newlines`가 홀로 있는 LF·CR과 U+2028·U+2029를 CRLF로 바꾼다
+- 붙여넣기: `edit_proc`가 `WM_PASTE`(Ctrl+V·우클릭 메뉴 모두)를 가로채 클립보드 `CF_UNICODETEXT`를 읽고 `InputController::paste`로 넣는다. 텍스트가 없고 탐색기에서 복사한 파일 목록(`CF_HDROP`)이 있으면 탐색기의 경로로 복사처럼 큰따옴표로 감싼 전체 경로를 한 줄에 하나씩 넣는다 (`file_paths_text`). EDIT는 CRLF만 줄바꿈으로 보여 주므로 `normalize_newlines`가 홀로 있는 LF·CR과 U+2028·U+2029를 CRLF로 바꾼다
 - 되돌리기: EDIT 기본 되돌리기는 한 단계뿐이라 `InputController`가 기록을 직접 갖는다 (`input_controller/history.rs`). 편집 묶음이 시작될 때 직전의 글 전체와 선택 영역을 저장한다(최대 200묶음). 입력은 띄어쓰기·탭·줄바꿈까지, 지우기(Backspace·Delete)는 연속으로 지운 만큼이 한 묶음이고, 붙여넣기·잘라내기·`Ctrl+Backspace`는 한 번이 한 묶음이다. 커서 이동·클릭·선택 영역 위 편집은 묶음을 끊는다. `Ctrl+Z` 되돌리기, `Ctrl+Y`·`Ctrl+Shift+Z` 다시 실행, 우클릭 메뉴의 실행 취소(`WM_UNDO`·`EM_UNDO`)도 같은 기록을 쓴다. 되돌릴 때는 바뀐 가운데 부분만 `EM_REPLACESEL`로 바꿔 넣어 스크롤을 지킨다. 기록 지점과 이유는 [12-multi-step-undo.md](issues/12-multi-step-undo.md)
 - 탭 너비: `EM_SETTABSTOPS`로 탭 간격을 현재 폰트의 공백 4개 너비로 맞춘다 (`apply_tab_width`, 폰트 적용마다 재호출). 탭은 고정 폭이 아니라 다음 탭 위치까지 띄운다
 
