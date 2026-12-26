@@ -20,12 +20,14 @@
 
 - 입력 창 포커스 안에서 `WM_KEYDOWN` 물리키 → 두벌식 한글 완성형 조합
 - 한/영 모드 전환 (상단바 `한`|`A` 세그먼트 클릭, F1)
-- 상단바 Wrap 토글(Alt+Z), 항상 위 토글, 트레이 컨텍스트 메뉴
+- 제목 표시줄을 겸하는 상단바 한 줄: Wrap 토글(Alt+Z), 탭·개행 표시, 항상 위 토글 등. 트레이 컨텍스트 메뉴
+- 여러 단계 되돌리기·다시 실행 (Ctrl+Z / Ctrl+Y)
+- 창 투명도(0~80%), 그림판(종이만 비치는 트레이싱)
 - Windows 라이트/다크 테마·강조색 추종 (실행 중 전환 즉시 반영), 트레이 메뉴에서 라이트/다크 직접 선택, 모니터별 DPI(PerMonitorV2)
 - 설정 영속화(JSON), 창 위치·크기 저장, 시작 프로그램 레지스트리 동기화
 - 단일 인스턴스(mutex), 전역 단축키 Ctrl+Alt+Shift+G 창 열기(기본 off)
 - 내장 한글 폰트 (Pretendard Regular)
-- Windows 표준 Unicode 클립보드 복사/붙여넣기
+- Windows 표준 Unicode 클립보드 복사/붙여넣기, 탐색기에서 복사한 파일의 경로 붙여넣기
 - 번역 렌즈: 일본어·영어 → 한국어 (내장 사전, 오프라인)
 
 ### 1.3 Out-of-Scope
@@ -69,8 +71,8 @@
 
 - 앱 내부: Rust `String` (UTF-8)
 - Win32 `EDIT` / `W` API: UTF-16
-- 클립보드: Windows 표준 `CF_UNICODETEXT` (UTF-16LE)
-- 기본 `Ctrl+C`는 표준 유니코드 텍스트 복사 유지. UTF-8 바이트가 필요하면 별도보내기 기능으로 검토.
+- 클립보드: Windows 표준 `CF_UNICODETEXT` (UTF-16LE). 붙여넣을 텍스트가 없으면 파일 목록 `CF_HDROP`도 읽는다 (5.3)
+- 기본 `Ctrl+C`는 표준 유니코드 텍스트 복사 유지. UTF-8 바이트가 필요하면 별도 내보내기 기능으로 검토.
 
 ### 2.5 폰트
 
@@ -93,6 +95,18 @@ flowchart LR
     main --> fontManager[font_manager]
     main --> inputController[input_controller]
     main --> systemTheme[system_theme]
+    main --> windowOpacity[window_opacity]
+    main --> canvasWindow[canvas_window]
+    main --> canvasExport[canvas_export]
+    main --> penPopup[pen_popup]
+    main --> lensWindow[lens_window]
+    canvasWindow --> drawing[drawing]
+    canvasExport --> drawing
+    lensWindow --> screenOcr[screen_ocr]
+    lensWindow --> jaKo[ja_ko]
+    lensWindow --> enKo[en_ko]
+    jaKo --> korean[korean]
+    enKo --> korean
     inputController --> hangulEngine[hangul_engine]
     trayManager --> configStore
     trayManager --> appInfo
@@ -104,10 +118,11 @@ flowchart LR
 |---|---|---|
 | 앱 진입점 | `src/main.rs` | `wnd_proc`, `edit_proc`(얇은 껍데기), 메시지 루프, 테마·DPI 적용, 단일 인스턴스 |
 | 입력 컨트롤러 | `src/input_controller.rs` | 키 이벤트 → 조합·편집 (`InputController`, `TextBuffer`), 되돌리기 기록(`input_controller/history.rs`), 테스트 하네스(`input_controller/tests.rs`) |
-| 시스템 테마 | `src/system_theme.rs` | 앱/작업 표시줄 라이트·다크, 강조색, 다크 메뉴 허용 |
+| 시스템 테마 | `src/system_theme.rs` | 고른 테마와 Windows 설정으로 라이트·다크 판단, 작업 표시줄 테마, 강조색, 메뉴 테마 |
 | 앱 식별자 | `src/app_info.rs` | 앱 이름, 창/owner 클래스, mutex 이름, 타이틀, 단축키 표시 문자열 |
 | 트레이 | `src/tray_manager.rs` | 아이콘 등록·재등록, 테마·DPI별 아이콘, 컨텍스트 메뉴, 창 표시/포커스 |
 | 에디터 창 | `src/editor_window.rs` | 팔레트, 상단바(`k2g_toolbar`)·거터(`k2g_gutter`)·EDIT 생성·리사이즈, DPI 배율 |
+| 창 투명도 | `src/window_opacity.rs` | 창 전체 알파, 슬라이더 팝업(`pre_translate`로 Enter·Esc 처리) |
 | 그림판 모델 | `src/drawing.rs` | 선 목록, 지우개 판정, 실행 취소, 캔버스 이동 (Win32 비의존) |
 | 그림판 창 | `src/canvas_window.rs` | 캔버스(`k2g_canvas`), 잉크 오버레이(`k2g_ink_overlay`), 마우스·단축키 |
 | 그림 내보내기 | `src/canvas_export.rs` | 클립보드 `CF_DIB`, PNG 저장 |
@@ -438,7 +453,7 @@ flowchart TD
 ### 7.2 저장 규칙
 
 - 경로: 실행 파일과 같은 디렉터리의 `config.json`
-- 저장 시점: 항상 위/시작 시 기동/Wrap/전역 단축키/탭·개행 표시 토글, 위치·크기는 창 숨김·이동·크기 조절 종료(`WM_EXITSIZEMOVE`)·Windows 세션 종료(`WM_ENDSESSION`)·destroy 시
+- 저장 시점: 항상 위/시작 시 기동/Wrap/전역 단축키/탭·개행 표시 토글, 테마 선택, 투명도 슬라이더를 닫을 때, 펜 색·굵기 변경, 위치·크기는 창 숨김·이동·크기 조절 종료(`WM_EXITSIZEMOVE`)·Windows 세션 종료(`WM_ENDSESSION`)·destroy 시
 - 창 위치는 `GetWindowRect` 화면 좌표로 저장한다 (시작 시 `CreateWindowExW`에 그대로 넘김). `rcNormalPosition`은 작업 영역 좌표라 최소화 중일 때만 쓴다
 - 쓰기: `config.json.tmp`에 쓰고 `sync_all`로 디스크까지 내린 뒤 `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`로 바꿔 넣는다. 종료가 깨끗이 끝나지 않아(Kernel-Power 41) 디스크 캐시가 버려져도 마지막으로 저장한 위치가 남는다
 - 파싱 실패: `.json.bak` 백업 후 기본값
@@ -475,8 +490,10 @@ flowchart TD
 - `input_controller`: 물리키 매핑, Ctrl+Backspace 경계
 - **에디터 시나리오** `tests/editor_cases.txt`: 시작 상태·키 입력·기대 결과를 적은 케이스를 **메모리 버퍼**와 **실제 Win32 EDIT**(숨김 창, 운영과 같은 `create_edit_control`) 양쪽에서 실행. 조합·Backspace·F1·캐럿 이동·클릭·붙여넣기·선택 덮어쓰기·Ctrl+BS·Alt 키 포함
 - 긴 문서(4만 자)에서 계속 입력되는지 (실제 EDIT)
-- `config_store`: 색상 파싱, 기본값, 이전 기본값 마이그레이션
-- **일본어·영어 풀이** `tests/ja_ko_cases.txt`, `tests/en_ko_cases.txt`: 원문과 기대하는 한국어. 다른 영어 글을 넣어 보려면 `EN_KO_FILE=글.txt cargo test try_file -- --ignored --nocapture`
+- `config_store`: 색상 파싱, 기본값, 이전 기본값 마이그레이션, 테마 값
+- `editor_window`: 최소 폭에서 상단바 버튼이 겹치지 않고 창을 끌 자리가 남는지
+- `main`: 파일 목록(`CF_HDROP`) → 경로 글
+- **일본어·영어 풀이** `tests/ja_ko_cases.txt`, `tests/en_ko_cases.txt`: 원문과 기대하는 한국어 문장. `tests/ja_gloss_cases.txt`, `tests/en_gloss_cases.txt`: 렌즈가 보여 주는 낱말 풀이. 다른 영어 글을 넣어 보려면 `EN_KO_FILE=글.txt cargo test try_file -- --ignored --nocapture`
 - `korean`: 불규칙 활용, 조사 선택. `screen_ocr`: 줄 고르기, 명암 보정. 실제 화면·OCR을 쓰는 `live_ocr`은 `cargo test live_ocr -- --ignored`로 따로 실행한다
 - 입력 코드를 고친 뒤에는 `/editor-test` 스킬(`.claude/skills/editor-test/SKILL.md`)로 실행·보고
 
@@ -489,7 +506,6 @@ cargo build --release
 
 ### 10.3 수동 점검 (미확인 항목)
 
-- 조합 중 Undo/Redo (`doc/issues/08-open-checks.md`)
 - 실제 125%/150% 배율 모니터에서 레이아웃·선명도, 모니터 간 이동
 - SmartScreen, 타 PC 배포
 
@@ -506,6 +522,9 @@ cargo build --release
 | 앱 이름·창 클래스·타이틀·단축키 문자열 | `src/app_info.rs` |
 | 트레이 | `src/tray_manager.rs` |
 | 상단바·거터·EDIT·팔레트·DPI | `src/editor_window.rs` |
+| 창 투명도 | `src/window_opacity.rs` |
+| 그림판 | `src/drawing.rs`, `src/canvas_window.rs`, `src/canvas_export.rs`, `src/pen_popup.rs` |
+| 번역 렌즈 | `src/lens_window.rs`, `src/screen_ocr.rs`, `src/ja_ko.rs`, `src/en_ko.rs`, `src/korean.rs` |
 | 한글 엔진 | `src/hangul_engine.rs` |
 | 설정 | `src/config_store.rs` |
 | 시작 프로그램 | `src/startup_registry.rs` |

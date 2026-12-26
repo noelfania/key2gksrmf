@@ -10,10 +10,10 @@ alwaysApply: true
 | 본 문서 (`.cursor/rules/project-standards.mdc`) | **서비스사양** — 목적, 범위, 기능 요약, 모듈 개요, 코드 규칙 | 한국어 |
 | [doc/app-detailed-design.md](doc/app-detailed-design.md) | **상세설계** — 모듈·시퀀스·API·설정 스키마·구현 흐름 | 한국어 |
 | [doc/dev-guide.md](doc/dev-guide.md) | **개발 가이드** — 빌드·테스트·릴리스 | 한국어 |
-| [README.md](README.md) | 사용자·저장소 소개 | **영어** |
+| [README.md](README.md) | 사용자·저장소 소개 | **일본어** |
 | [doc/issues/issues.md](doc/issues/issues.md) | 개발 중 고민·결정·이슈 기록 | 한국어 |
 
-- README를 수정·작성할 때는 **영어**로 작성한다.
+- README를 수정·작성할 때는 **일본어**로 작성한다.
 - 서비스사양과 상세설계가 충돌하면 상세설계를 우선하되, 범위·목적 변경 시 두 문서를 함께 갱신한다.
 
 ---
@@ -52,8 +52,11 @@ alwaysApply: true
 
 - 작업 표시줄 트레이 상주형 단일 프로세스 (작업 표시줄에는 창 미표시)
 - 이름 있는 mutex로 중복 실행 차단 (두 번째 실행 시 기존 창 복원)
-- 입력 창: 멀티라인 `EDIT`, 상단바(한/영 토글, Wrap, 항상 위, 단축키 표시)
-- Windows 라이트/다크 테마·강조색 추종, 모니터별 DPI 대응
+- 입력 창: 멀티라인 `EDIT`, 제목 표시줄을 겸하는 상단바 한 줄(한/영, 탭·개행 표시, Wrap, 번역 렌즈, 그림판, 투명도, 항상 위, 닫기)
+- 여러 단계 되돌리기·다시 실행, 복사한 파일의 경로 붙여넣기
+- 창 투명도(0~80%), 그림판(뒤 화면을 비춰 따라 그리기)
+- 번역 렌즈: 일본어·영어 → 한국어 낱말 풀이 (내장 사전, 오프라인)
+- 라이트/다크 테마(Windows 설정 따름 또는 직접 선택)·강조색 추종, 모니터별 DPI 대응
 - 설정 영속화(JSON), Windows 시작 프로그램(레지스트리 Run) 옵션
 - 창 위치·크기 저장 및 복원
 - 전역 단축키 Ctrl+Alt+Shift+G 창 열기 (기본 off)
@@ -84,7 +87,7 @@ alwaysApply: true
 |---|---|---|
 | 앱 진입점 | `src/main.rs` | 메시지 루프, `edit_proc`(→ 입력 컨트롤러), 테마·DPI 적용, 단일 인스턴스 |
 | 입력 컨트롤러 | `src/input_controller.rs` | 키 이벤트 → 한글 조합·편집 (Win32 비의존, 테스트 가능) |
-| 시스템 테마 | `src/system_theme.rs` | 라이트/다크·강조색 감지 |
+| 시스템 테마 | `src/system_theme.rs` | 라이트/다크 판단·강조색 감지 |
 | 앱 식별자 | `src/app_info.rs` | 앱 이름·창 클래스·mutex 이름·타이틀·단축키 문자열 |
 | 한글 엔진 | `src/hangul_engine.rs` | `HangulComposer`, 두벌식 조합 순수 로직 |
 | 에디터 창 | `src/editor_window.rs` | 상단바·거터·`EDIT` 생성/리사이즈, 팔레트, DPI 배율 |
@@ -92,6 +95,9 @@ alwaysApply: true
 | 설정 | `src/config_store.rs` | JSON 로드/저장 |
 | 시작 프로그램 | `src/startup_registry.rs` | Run 레지스트리 동기화 |
 | 폰트 | `src/font_manager.rs` | 내장 폰트 등록·적용 |
+| 투명도 | `src/window_opacity.rs` | 창 투명도, 슬라이더 팝업 |
+| 그림판 | `src/drawing.rs`, `src/canvas_window.rs`, `src/canvas_export.rs`, `src/pen_popup.rs` | 그림 모델, 캔버스, 내보내기, 펜 설정 |
+| 번역 렌즈 | `src/lens_window.rs`, `src/screen_ocr.rs`, `src/ja_ko.rs`, `src/en_ko.rs`, `src/korean.rs` | 화면 글자 인식, 낱말 풀이 |
 
 상세 설계: [doc/app-detailed-design.md](doc/app-detailed-design.md)  
 개발 이슈·결정 기록: [doc/issues/issues.md](doc/issues/issues.md)
@@ -107,7 +113,7 @@ alwaysApply: true
 - 닫기·최소화 시 종료하지 않고 트레이로 숨김, 위치·크기 저장
 - 작업 표시줄에는 나타나지 않음 (보이지 않는 owner 창 사용)
 - 중복 실행 시 기존 창만 복원·포커스 (단일 인스턴스)
-- 창 타이틀: `key2gksrmf 64bit {version}` (제목 표시줄에는 그리지 않고 아이콘만 표시)
+- 창 타이틀: `key2gksrmf 64bit {version}` (화면에는 그리지 않고 Alt+Tab·화면 낭독기용으로만 사용)
 
 ### 3.2 한글 입력
 
@@ -118,19 +124,21 @@ alwaysApply: true
 
 ### 3.3 상단바
 
-- 왼쪽: `한` | `A` 세그먼트 토글 + `F1` 단축키 배지
-- 오른쪽: Wrap 아이콘 토글 + `Alt+Z` 배지(기본 켜짐), 항상 위 핀 토글(트레이 메뉴와 동기화)
+- 높이 32px 한 줄. 제목 표시줄이 따로 없으며 버튼이 없는 곳을 끌면 창이 이동
+- 왼쪽: 앱 아이콘 + `한` | `A` 세그먼트 토글 + `F1` 단축키 배지
+- 오른쪽: 탭(→)·개행(↵) 표시, Wrap + `Alt+Z` 배지(기본 켜짐), 번역 렌즈(`F2`), 그림판, 투명도, 항상 위 핀(트레이 메뉴와 동기화), 닫기(트레이로 숨김)
+- 그림판 모드에서는 글 입력용 버튼 대신 펜·지우개·손·색/굵기·복사·저장을 표시
 - 창이 좁으면 단축키 배지부터 숨김, 영역별 툴팁에 이름·단축키
 - 에디터 왼쪽에 행 번호 거터 표시 (논리 행 기준, Wrap 연속행은 번호 생략, 현재 커서 행 강조)
 - 상단바↔에디터, 거터↔에디터 사이 1px 구분선 (외곽 여백 없음)
-- Windows 앱 모드가 다크면 제목 표시줄·상단바·에디터·거터·스크롤바·툴팁·트레이 메뉴 모두 다크, 실행 중 전환도 즉시 반영
+- 테마는 트레이 메뉴에서 Windows 설정 따름(기본)·라이트·다크 중에 고른다. 다크면 창 테두리·상단바·에디터·거터·스크롤바·툴팁·트레이 메뉴 모두 다크, 실행 중 전환도 즉시 반영
 - 배경색은 `config.json`의 `colors`(라이트)·`colors_dark`(다크)(`#RRGGBB`)로 지정 가능, 잘못된 값은 내장 팔레트 폴백
 
 ### 3.4 트레이
 
 - **클릭 / Enter**: 창 열기·숨기기 토글 (키보드 Win+B로도 접근)
 - **더블클릭**: 창 표시 및 포커스
-- **우클릭**: 컨텍스트 메뉴 — Open/Hide(기본 항목), 항상 위, Word Wrap(Alt+Z), 전역 단축키 Ctrl+Alt+Shift+G(기본 off), Windows 시작 시 기동, 버전(GitHub), 종료
+- **우클릭**: 컨텍스트 메뉴 — Open/Hide(기본 항목), 항상 위, Word Wrap(Alt+Z), 테마(Theme), 전역 단축키 Ctrl+Alt+Shift+G(기본 off), Windows 시작 시 기동, GitHub, 종료
 - 아이콘: 작업 표시줄 테마에 맞춰 검은/흰 '나', 툴팁에 `key2gksrmf 64bit {version}`, 탐색기 재시작 시 자동 재등록
 
 ### 3.5 복사·붙여넣기
@@ -138,6 +146,7 @@ alwaysApply: true
 - 앱 내부 문자열: UTF-8 (`String`)
 - Win32/클립보드: UTF-16 (`CF_UNICODETEXT`)
 - 기본 `Ctrl+C`는 Windows 표준 유니코드 텍스트 복사 유지
+- 탐색기에서 복사한 파일(`CF_HDROP`)은 큰따옴표로 감싼 전체 경로를 한 줄에 하나씩 붙여넣는다
 
 ---
 

@@ -35,7 +35,7 @@ git push origin v0.2.0
 - 워크플로: [.github/workflows/pages.yml](../.github/workflows/pages.yml)
 - 배포 URL: `https://noelfania.github.io/key2gksrmf/`
 - `main` 브랜치 push 시 자동 배포
-- SEO: `web/index.html`（메타·OG·JSON-LD）, `web/public/robots.txt`·`sitemap.xml`, 영·한 본문은 `web/src/App.tsx`의 `.seo-intro`
+- SEO: `web/index.html`（메타·OG·JSON-LD）, `web/public/robots.txt`·`sitemap.xml`, 영·한 본문은 `web/index.html`의 `<noscript>`
 
 로컬 실행/빌드:
 
@@ -97,6 +97,8 @@ cargo test
 ```
 
 출력: `target/release/key2gksrmf.exe`
+
+README의 화면(`doc/images/capture-app-mainWindow.gif`, `layout.png`)은 상단바 모양이 바뀌면 다시 찍습니다. 디버그 빌드는 설정 파일과 창 이름이 따로라 쓰던 앱을 건드리지 않고 찍을 수 있습니다.
 
 릴리스 프로필은 `Cargo.toml`에서 `lto`, `strip`, `opt-level = "z"`로 경량화합니다.
 
