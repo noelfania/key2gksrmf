@@ -21,7 +21,7 @@
 - 입력 창 포커스 안에서 `WM_KEYDOWN` 물리키 → 두벌식 한글 완성형 조합
 - 한/영 모드 전환 (상단바 `한`|`A` 세그먼트 클릭, F1)
 - 상단바 Wrap 토글(Alt+Z), 항상 위 토글, 트레이 컨텍스트 메뉴
-- Windows 라이트/다크 테마·강조색 추종 (실행 중 전환 즉시 반영), 모니터별 DPI(PerMonitorV2)
+- Windows 라이트/다크 테마·강조색 추종 (실행 중 전환 즉시 반영), 트레이 메뉴에서 라이트/다크 직접 선택, 모니터별 DPI(PerMonitorV2)
 - 설정 영속화(JSON), 창 위치·크기 저장, 시작 프로그램 레지스트리 동기화
 - 단일 인스턴스(mutex), 전역 단축키 Ctrl+Alt+Shift+G 창 열기(기본 off)
 - 내장 한글 폰트 (Pretendard Regular)
@@ -175,7 +175,7 @@ flowchart TD
 - 최소 창 폭: 상단바 컨트롤이 겹치지 않도록 `WM_GETMINMAXINFO`로 제한 (`AdjustWindowRectExForDpi`의 좌·우·아래 테두리만 더한다). 가장 좁을 때도 창을 끌 빈 곳 40px을 남긴다
 - 제목 표시줄 없음: `WM_NCCALCSIZE`에서 캡션 자리까지 클라이언트로 쓴다. 캡션 스타일은 남겨 그림자·둥근 모서리·시스템 메뉴를 유지한다. 상단바(`toolbar_wnd_proc`)는 버튼 밖에서 `HTTRANSPARENT`를 돌려주고, 메인 창(`caption_hit_test`)이 맨 위 4px은 크기 조절, 나머지는 `HTCAPTION`(이동·우클릭 시스템 메뉴)으로 처리한다
 - DPI: 매니페스트 PerMonitorV2. 치수는 96 DPI 기준 값을 `editor_window::px()`로 환산, `WM_DPICHANGED`에서 폰트·아이콘·레이아웃 재계산
-- 테마: `AppsUseLightTheme`에 따라 다크 창 테두리(`DWMWA_USE_IMMERSIVE_DARK_MODE`), 다크 팔레트, 다크 스크롤바·툴팁(`SetWindowTheme("DarkMode_Explorer")`). `WM_SETTINGCHANGE("ImmersiveColorSet")`·`WM_DWMCOLORIZATIONCOLORCHANGED`에서 즉시 재적용
+- 테마: 트레이 메뉴에서 고른 `AppConfig.theme`(`system`·`light`·`dark`)을 따른다 (`system_theme::is_dark`). `system`(기본)이면 `AppsUseLightTheme`을 읽는다. 이에 따라 다크 창 테두리(`DWMWA_USE_IMMERSIVE_DARK_MODE`), 다크 팔레트, 다크 스크롤바·툴팁(`SetWindowTheme("DarkMode_Explorer")`). `WM_SETTINGCHANGE("ImmersiveColorSet")`·`WM_DWMCOLORIZATIONCOLORCHANGED`에서 즉시 재적용
 - 창 아이콘: 다크 모드면 흰 '나'(102), 아니면 검은 '나'(101). DPI 크기에 맞춰 `WM_SETICON`(Alt+Tab)과 상단바 왼쪽 끝(`set_app_icon`)에 같이 쓴다
 - 타이틀: `key2gksrmf 64bit {version}` (`app_info::window_title`). 화면에는 그리지 않고 Alt+Tab·화면 낭독기용으로만 쓴다
 - 단일 인스턴스: mutex `Local\\key2gksrmf_single_instance` (디버그 빌드는 `_debug` 접미사로 별도 인스턴스)
@@ -327,6 +327,7 @@ Open key2gksrmf        Ctrl+Alt+Shift+G   ← 굵은 기본 항목, 창이 보�
 ──────────────────
 ✓ Always on Top
 ✓ Word Wrap            Alt+Z
+  Theme              ▸ • Use Windows Setting / Light / Dark
 ──────────────────
 ✓ Global Hotkey (Ctrl+Alt+Shift+G)
 ✓ Start with Windows
@@ -337,7 +338,7 @@ Exit
 
 - 단축키 텍스트는 탭 문자 뒤에 써서 오른쪽 정렬. Open 항목의 단축키는 전역 단축키가 켜져 있을 때만 표시
 - `TrackPopupMenu` 뒤 `PostMessage(WM_NULL)` (메뉴가 닫히지 않는 문제 방지)
-- 다크 메뉴: uxtheme ordinal 135 `SetPreferredAppMode(AllowDark)`, 테마 변경 시 136 `FlushMenuThemes`. 비공개 API라 실패해도 무시
+- 다크 메뉴: uxtheme ordinal 135 `SetPreferredAppMode`(시스템 따름은 AllowDark, 직접 고르면 ForceLight·ForceDark), 테마 변경 시 136 `FlushMenuThemes`. 비공개 API라 실패해도 무시
 - 아이콘: 작업 표시줄 테마(`SystemUsesLightTheme`)에 따라 검은/흰 '나', `LoadIconMetric(LIM_SMALL)`로 DPI 크기
 - 툴팁: `key2gksrmf 64bit {version}` (`app_info::window_title`, 입력 모드는 표시하지 않음)
 - 탐색기 재시작(`TaskbarCreated`) 시 아이콘 재등록
@@ -403,6 +404,7 @@ flowchart TD
 
 ```json
 {
+  "theme": "system",
   "always_on_top": false,
   "start_with_windows": false,
   "word_wrap": true,
@@ -427,6 +429,7 @@ flowchart TD
 ```
 
 - `x`, `y`는 optional. 없거나 유효 모니터 밖이면 `CW_USEDEFAULT`
+- `theme`: `system`(기본)·`light`·`dark`. 모르는 값은 `system`
 - `pen_color`(`#RRGGBB`)·`pen_width`(96 DPI 기준 px, 1~40): 그림판 펜. 색을 읽지 못하면 검은색
 - `word_wrap` 기본값: `true` (기존 config에 없으면 자동 줄바꿈)
 - `global_hotkey_open` 기본값: `false` (전역 단축키 미등록)

@@ -171,8 +171,22 @@ pub fn format_hex_color(color: u32) -> String {
 /// 펜 굵기 상한 (96 DPI 기준 px)
 const MAX_PEN_WIDTH: u8 = 40;
 
+/// 앱 창의 라이트/다크 선택
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    Light,
+    Dark,
+    /// Windows 앱 모드를 따른다. 모르는 값도 이것으로 읽는다
+    #[default]
+    #[serde(other)]
+    System,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
+    #[serde(default)]
+    pub theme: ThemeMode,
     #[serde(default)]
     pub always_on_top: bool,
     #[serde(default)]
@@ -207,6 +221,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         AppConfig {
+            theme: ThemeMode::default(),
             always_on_top: false,
             start_with_windows: false,
             word_wrap: default_word_wrap(),
@@ -358,6 +373,18 @@ mod tests {
     fn test_pen_defaults_for_older_config() {
         let cfg: AppConfig = serde_json::from_str("{}").unwrap();
         assert_eq!((cfg.pen_color.as_str(), cfg.pen_width), ("#000000", 4));
+    }
+
+    #[test]
+    fn test_theme_mode_round_trips_and_unknown_value_follows_system() {
+        let theme = |json: &str| serde_json::from_str::<AppConfig>(json).unwrap().theme;
+        assert_eq!(theme("{}"), ThemeMode::System);
+        assert_eq!(theme(r#"{"theme":"sepia"}"#), ThemeMode::System);
+        for mode in [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark] {
+            let cfg = AppConfig { theme: mode, ..Default::default() };
+            assert_eq!(theme(&serde_json::to_string(&cfg).unwrap()), mode);
+        }
+        assert_eq!(serde_json::to_string(&ThemeMode::Dark).unwrap(), r#""dark""#);
     }
 
     #[test]

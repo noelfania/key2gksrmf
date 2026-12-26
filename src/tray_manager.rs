@@ -14,7 +14,11 @@ use windows::{
     },
 };
 
-use crate::{app_info, config_store, system_theme};
+use crate::{
+    app_info,
+    config_store::{self, ThemeMode},
+    system_theme,
+};
 
 // 트레이 아이콘 콜백 메시지 ID
 pub const WM_TRAY: u32 = WM_APP + 1;
@@ -27,6 +31,9 @@ pub const IDM_GLOBAL_HOTKEY: u32 = 1004;
 pub const IDM_TOGGLE_WINDOW: u32 = 1005;
 pub const IDM_WORD_WRAP: u32 = 1006;
 pub const IDM_ABOUT: u32 = 1007;
+pub const IDM_THEME_SYSTEM: u32 = 1008;
+pub const IDM_THEME_LIGHT: u32 = 1009;
+pub const IDM_THEME_DARK: u32 = 1010;
 
 // NOTIFYICON_VERSION_4 키보드 선택 (NIN_SELECT | NINF_KEY)
 pub const NIN_KEYSELECT: u32 = NIN_SELECT | 0x1;
@@ -131,6 +138,25 @@ unsafe fn append_item(hmenu: HMENU, id: u32, text: &str, checked: bool) {
     AppendMenuW(hmenu, flags, id as usize, PCWSTR(wide.as_ptr())).ok();
 }
 
+/// 테마 선택 하위 메뉴. 부모 메뉴를 없앨 때 함께 없어진다.
+unsafe fn append_theme_menu(hmenu: HMENU, current: ThemeMode) {
+    let Ok(sub) = CreatePopupMenu() else {
+        return;
+    };
+    append_item(sub, IDM_THEME_SYSTEM, "Use Windows Setting", false);
+    append_item(sub, IDM_THEME_LIGHT, "Light", false);
+    append_item(sub, IDM_THEME_DARK, "Dark", false);
+    let checked = match current {
+        ThemeMode::System => IDM_THEME_SYSTEM,
+        ThemeMode::Light => IDM_THEME_LIGHT,
+        ThemeMode::Dark => IDM_THEME_DARK,
+    };
+    let _ = CheckMenuRadioItem(sub, IDM_THEME_SYSTEM, IDM_THEME_DARK, checked, MF_BYCOMMAND.0);
+    if AppendMenuW(hmenu, MF_POPUP, sub.0 as usize, w!("Theme")).is_err() {
+        let _ = DestroyMenu(sub);
+    }
+}
+
 /// 트레이 우클릭 메뉴. 단축키는 탭(\t) 뒤에 써서 오른쪽 정렬한다.
 pub unsafe fn show_context_menu(
     hwnd: HWND,
@@ -159,6 +185,7 @@ pub unsafe fn show_context_menu(
         &format!("Word Wrap\t{}", app_info::SHORTCUT_WORD_WRAP),
         cfg.word_wrap,
     );
+    append_theme_menu(hmenu, cfg.theme);
     AppendMenuW(hmenu, MF_SEPARATOR, 0, None).ok();
 
     append_item(

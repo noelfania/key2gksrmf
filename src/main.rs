@@ -52,10 +52,12 @@ use windows::{
     },
 };
 
+use config_store::ThemeMode;
 use input_controller::{InputController, InputMode, KeyEvent, KeyResult};
 use tray_manager::{
     IDM_ABOUT, IDM_ALWAYS_ON_TOP, IDM_EXIT, IDM_GLOBAL_HOTKEY, IDM_START_WITH_WINDOWS,
-    IDM_TOGGLE_WINDOW, IDM_WORD_WRAP, NIN_KEYSELECT, WM_TRAY,
+    IDM_THEME_DARK, IDM_THEME_LIGHT, IDM_THEME_SYSTEM, IDM_TOGGLE_WINDOW, IDM_WORD_WRAP,
+    NIN_KEYSELECT, WM_TRAY,
 };
 
 // EditControl 메시지 상수 (windows 크레이트 미노출)
@@ -498,12 +500,15 @@ unsafe fn apply_window_icons(hwnd: HWND) {
     }
 }
 
-/// Windows 라이트/다크·강조색에 맞춰 창 전체를 다시 칠한다.
+/// 고른 테마(또는 Windows 라이트/다크)와 강조색에 맞춰 창 전체를 다시 칠한다.
 unsafe fn apply_theme(hwnd: HWND) {
-    let dark = !system_theme::apps_are_light();
-    if let Some(cfg) = G_CONFIG.as_ref() {
-        editor_window::init_theme(cfg, dark, system_theme::control_accent_color(dark));
-    }
+    let Some(cfg) = G_CONFIG.as_ref() else {
+        return;
+    };
+    let dark = system_theme::is_dark(cfg.theme);
+    editor_window::init_theme(cfg, dark, system_theme::control_accent_color(dark));
+    // 스크롤바·메뉴가 새 테마로 그려지도록 컨트롤 테마보다 먼저 바꾼다
+    system_theme::apply_menu_theme(cfg.theme);
     set_dark_title_bar(hwnd, dark);
     apply_window_icons(hwnd);
     if let Some(nid) = G_NOTIFY_ICON_DATA.as_mut() {
@@ -516,7 +521,6 @@ unsafe fn apply_theme(hwnd: HWND) {
     editor_window::refresh_toolbar_theme();
     window_opacity::refresh_slider_theme();
     lens_window::reset();
-    system_theme::flush_menu_themes();
     let _ = RedrawWindow(
         hwnd,
         None,
@@ -600,10 +604,10 @@ unsafe fn run() {
     let cfg = config_store::load();
     startup_registry::sync_on_startup(cfg.start_with_windows);
     G_CONFIG = Some(cfg.clone());
-    let dark = !system_theme::apps_are_light();
+    let dark = system_theme::is_dark(cfg.theme);
     editor_window::init_theme(&cfg, dark, system_theme::control_accent_color(dark));
     G_WM_TASKBAR_CREATED = RegisterWindowMessageW(w!("TaskbarCreated"));
-    system_theme::allow_dark_menus();
+    system_theme::apply_menu_theme(cfg.theme);
 
     let hinstance: HINSTANCE = GetModuleHandleW(None).unwrap().into();
 
@@ -807,6 +811,18 @@ unsafe fn save_window_bounds(hwnd: HWND) {
         cfg.window.height = rect.bottom - rect.top;
         config_store::save(cfg);
     }
+}
+
+unsafe fn set_theme_mode(hwnd: HWND, mode: ThemeMode) {
+    let Some(cfg) = G_CONFIG.as_mut() else {
+        return;
+    };
+    if cfg.theme == mode {
+        return;
+    }
+    cfg.theme = mode;
+    config_store::save(cfg);
+    apply_theme(hwnd);
 }
 
 unsafe fn toggle_always_on_top(hwnd: HWND) {
@@ -1156,6 +1172,9 @@ unsafe extern "system" fn wnd_proc(
                 IDM_WORD_WRAP => toggle_word_wrap(hwnd),
                 IDM_START_WITH_WINDOWS => toggle_start_with_windows(),
                 IDM_GLOBAL_HOTKEY => toggle_global_hotkey(hwnd),
+                IDM_THEME_SYSTEM => set_theme_mode(hwnd, ThemeMode::System),
+                IDM_THEME_LIGHT => set_theme_mode(hwnd, ThemeMode::Light),
+                IDM_THEME_DARK => set_theme_mode(hwnd, ThemeMode::Dark),
                 IDM_ABOUT => tray_manager::open_homepage(),
                 IDM_EXIT => {
                     // 정리는 WM_DESTROY 한 곳에서 한다
