@@ -36,14 +36,14 @@ key2gksrmf를 만들면서 마주한 문제, 검토, 해결 여부를 모아 둔
 
 | 문서 | 요약 |
 |---|---|
-| [07-deferred-features.md](07-deferred-features.md) | 줄 끝 기호, 시스템 폰트 설정 UI 등 |
+| [07-deferred-features.md](07-deferred-features.md) | 시스템 폰트 설정 UI, 전역 물리키 훅 등 (줄 끝 기호는 구현됨) |
 | [09-ppu-icon-candidate.md](09-ppu-icon-candidate.md) | '뿌' 예비 아이콘 파일과 적용 절차 |
 
 ### 미확인
 
 | 문서 | 요약 |
 |---|---|
-| [08-open-checks.md](08-open-checks.md) | Ctrl+Backspace, SmartScreen 등 |
+| [08-open-checks.md](08-open-checks.md) | 고배율 DPI, 우클릭 붙여넣기, SmartScreen 등 |
 
 ---
 
@@ -114,6 +114,11 @@ key2gksrmf를 만들면서 마주한 문제, 검토, 해결 여부를 모아 둔
 - 매니페스트에 DPI 선언이 없어 125~150%에서 창 전체가 흐리게 확대되던 것을 PerMonitorV2로 바꿨다.
 - 기존 config의 기본 색상(`#F0F0F0`, `#6E6E6E`)은 새 팔레트 값으로 자동 이전한다. 다크 모드 덮어쓰기는 `colors_dark`.
 
+### 한 줄 상단바·테마 선택
+
+- 제목 표시줄을 없애고 아이콘·닫기를 상단바에 합쳤다 → [05-ui-window-behavior.md](05-ui-window-behavior.md) 타이틀바·여백.
+- 테마를 Windows 설정과 따로 고를 수 있다 (트레이 `Theme`, 설정 `theme`). 스크롤바·메뉴는 uxtheme의 앱 모드도 함께 강제해야 같은 색이 된다.
+
 ### 트레이 개선
 
 - 탐색기가 다시 시작되면 트레이 아이콘이 사라지던 문제 → `TaskbarCreated`에서 재등록.
@@ -124,5 +129,5 @@ key2gksrmf를 만들면서 마주한 문제, 검토, 해결 여부를 모아 둔
 
 ### 물리키 입력 전환 후 남은 확인
 
-- 조합 중 `Ctrl+Z/Y` undo 체감 → [08-open-checks.md](08-open-checks.md).
+- 조합 중 `Ctrl+Z/Y`는 여러 단계 되돌리기로 해결했다 → [12-multi-step-undo.md](12-multi-step-undo.md).
 - 붙여넣기·방향키·마우스 클릭 후 재입력은 에디터 시나리오 테스트로 옮겼다.
