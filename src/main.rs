@@ -1263,7 +1263,7 @@ fn redraws_text(msg: u32, wparam: WPARAM) -> bool {
     }
 }
 
-/// 클립보드에서 붙여넣을 글. 텍스트가 없고 탐색기에서 복사한 파일이 있으면 전체 경로를 한 줄에 하나씩 돌려준다.
+/// 클립보드에서 붙여넣을 글. 텍스트가 없고 탐색기에서 복사한 파일이 있으면 큰따옴표로 감싼 전체 경로를 한 줄에 하나씩 돌려준다.
 /// 둘 다 없거나 클립보드를 열 수 없으면 None.
 unsafe fn clipboard_text(owner: HWND) -> Option<String> {
     const CF_UNICODETEXT: u32 = 13;
@@ -1288,7 +1288,8 @@ unsafe fn clipboard_text(owner: HWND) -> Option<String> {
     text
 }
 
-/// 파일 목록의 전체 경로를 줄바꿈으로 이은 글. 목록이 비었으면 None.
+/// 파일 목록의 전체 경로를 탐색기의 "경로로 복사"(Ctrl+Shift+C)와 같은 꼴로 만든 글:
+/// 경로마다 큰따옴표로 감싸고 줄바꿈으로 잇는다. 목록이 비었으면 None.
 unsafe fn file_paths_text(files: HDROP) -> Option<String> {
     let count = DragQueryFileW(files, u32::MAX, None);
     let paths: Vec<String> = (0..count)
@@ -1297,7 +1298,7 @@ unsafe fn file_paths_text(files: HDROP) -> Option<String> {
             // 끝의 NUL까지 담을 자리
             let mut path = vec![0u16; len + 1];
             let copied = DragQueryFileW(files, i, Some(&mut path)) as usize;
-            String::from_utf16_lossy(&path[..copied])
+            format!("\"{}\"", String::from_utf16_lossy(&path[..copied]))
         })
         .collect();
     (!paths.is_empty()).then(|| paths.join("\r\n"))
@@ -1399,10 +1400,10 @@ mod tests {
             let _ = GlobalFree(hglobal);
             text
         };
-        assert_eq!(text_of(&[r"D:\work\a.zip"]).as_deref(), Some(r"D:\work\a.zip"));
+        assert_eq!(text_of(&[r"D:\work\a.zip"]).as_deref(), Some(r#""D:\work\a.zip""#));
         assert_eq!(
             text_of(&[r"D:\한글 폴더\辞書.zip", r"D:\work\b"]).as_deref(),
-            Some("D:\\한글 폴더\\辞書.zip\r\nD:\\work\\b")
+            Some("\"D:\\한글 폴더\\辞書.zip\"\r\n\"D:\\work\\b\"")
         );
         assert_eq!(text_of(&[]), None);
     }
