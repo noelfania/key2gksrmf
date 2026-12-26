@@ -41,7 +41,6 @@ use windows::{
             Threading::CreateMutexW,
         },
         UI::{
-            Controls::{SetWindowThemeAttribute, WTA_NONCLIENT, WTA_OPTIONS, WTNCA_NODRAWCAPTION},
             HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
             Input::KeyboardAndMouse::{
                 GetDoubleClickTime, GetKeyState, RegisterHotKey, SetFocus, UnregisterHotKey,
@@ -484,24 +483,13 @@ unsafe fn set_dark_title_bar(hwnd: HWND, dark: bool) {
     );
 }
 
-/// 제목 표시줄에 아이콘만 남기고 글자는 그리지 않는다.
-/// 창 제목 자체는 남겨 두어 Alt+Tab·화면 낭독기에는 이름이 나온다.
-unsafe fn hide_caption_text(hwnd: HWND) {
-    let options = WTA_OPTIONS { dwFlags: WTNCA_NODRAWCAPTION, dwMask: WTNCA_NODRAWCAPTION };
-    let _ = SetWindowThemeAttribute(
-        hwnd,
-        WTA_NONCLIENT,
-        &options as *const WTA_OPTIONS as *const core::ffi::c_void,
-        std::mem::size_of::<WTA_OPTIONS>() as u32,
-    );
-}
-
-/// 제목 표시줄 배경에 맞는 '나' 아이콘(작은·큰)을 현재 DPI 크기로 설정한다.
+/// 상단바 배경에 맞는 '나' 아이콘(작은·큰)을 현재 DPI 크기로 창과 상단바에 설정한다.
 unsafe fn apply_window_icons(hwnd: HWND) {
     let hinstance: HINSTANCE = GetModuleHandleW(None).unwrap().into();
-    let (small, big) = tray_manager::load_window_icons(hinstance, editor_window::dpi());
+    let (small, big) = tray_manager::load_window_icons(hinstance, editor_window::dpi(), editor_window::theme().dark);
     SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_SMALL as usize), LPARAM(small.0 as isize));
     SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_BIG as usize), LPARAM(big.0 as isize));
+    editor_window::set_app_icon(small);
     let (old_small, old_big) = std::mem::replace(&mut G_WINDOW_ICONS, (small, big));
     for icon in [old_small, old_big] {
         if icon != HICON(0 as _) {
@@ -661,10 +649,9 @@ unsafe fn run() {
     RegisterClassW(&wc);
 
     // WS_VSCROLL은 에디터 컨트롤에 내장되어 있으므로 메인 창에는 불필요
-    // 표준 캡션 레이아웃은 유지하되 최소화/최대화 버튼만 제거한다
+    // 캡션은 WM_NCCALCSIZE에서 없애지만 그림자·둥근 모서리·시스템 메뉴를 위해 스타일은 남긴다
     // WS_CLIPCHILDREN: 부모 WM_PAINT가 자식 컨트롤을 덮어 그리지 않도록
     let style = (WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN) & !WS_MINIMIZEBOX & !WS_MAXIMIZEBOX;
-    // WS_EX_TOOLWINDOW을 쓰면 도구창용 작은 캡션이 되므로 일반 네이티브 타이틀바를 유지한다
     let ex_style = if cfg.always_on_top {
         WS_EX_TOPMOST
     } else {
@@ -706,7 +693,6 @@ unsafe fn run() {
     .unwrap();
 
     G_HWND_MAIN = hwnd;
-    hide_caption_text(hwnd);
     set_dark_title_bar(hwnd, dark);
     apply_window_icons(hwnd);
 
@@ -754,7 +740,7 @@ unsafe fn run() {
     cleanup_single_instance_mutex();
 }
 
-/// 상단바가 깨지지 않는 최소 외곽 창 크기 (클라이언트 min + 프레임).
+/// 상단바가 깨지지 않는 최소 외곽 창 크기 (클라이언트 min + 좌·우·아래 테두리). 캡션은 없다.
 unsafe fn min_window_size(style: WINDOW_STYLE, ex_style: WINDOW_EX_STYLE) -> (i32, i32) {
     let mut rc = RECT {
         left: 0,
@@ -763,7 +749,32 @@ unsafe fn min_window_size(style: WINDOW_STYLE, ex_style: WINDOW_EX_STYLE) -> (i3
         bottom: editor_window::min_client_height(),
     };
     let _ = AdjustWindowRectExForDpi(&mut rc, style, false, ex_style, editor_window::dpi());
-    ((rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1))
+    ((rc.right - rc.left).max(1), rc.bottom.max(1))
+}
+
+/// 상단바의 버튼 밖 영역을 제목 표시줄처럼 다룬다: 맨 위 띠는 크기 조절, 나머지는 창 이동.
+/// 상단바 밖이면 None.
+unsafe fn caption_hit_test(hwnd: HWND, lparam: LPARAM) -> Option<u32> {
+    let mut pt = POINT {
+        x: (lparam.0 & 0xFFFF) as i16 as i32,
+        y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+    };
+    let _ = ScreenToClient(hwnd, &mut pt);
+    let mut client = RECT::default();
+    let _ = GetClientRect(hwnd, &mut client);
+    if pt.x < 0 || pt.x >= client.right || pt.y < 0 || pt.y >= editor_window::toolbar_height() {
+        return None;
+    }
+    let band = editor_window::top_resize_band();
+    Some(if pt.y >= band {
+        HTCAPTION
+    } else if pt.x < band {
+        HTTOPLEFT
+    } else if pt.x >= client.right - band {
+        HTTOPRIGHT
+    } else {
+        HTTOP
+    })
 }
 
 /// 창의 위치·크기·표시 여부가 바뀌었는지 (순서만 바뀐 것은 제외)
@@ -950,6 +961,20 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
 
+        WM_NCCALCSIZE => {
+            // 좌·우·아래 테두리만 남기고 캡션 자리까지 클라이언트로 쓴다 (lparam 맨 앞은 항상 RECT)
+            let rect = lparam.0 as *mut RECT;
+            let top = (*rect).top;
+            let result = DefWindowProcW(hwnd, msg, wparam, lparam);
+            (*rect).top = top;
+            result
+        }
+
+        WM_NCHITTEST => match caption_hit_test(hwnd, lparam) {
+            Some(hit) => LRESULT(hit as isize),
+            None => DefWindowProcW(hwnd, msg, wparam, lparam),
+        },
+
         WM_SIZING => {
             G_BORDER_SIZING = true;
             DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -1082,6 +1107,9 @@ unsafe extern "system" fn wnd_proc(
                     if !window_opacity::is_open() {
                         focus_editor();
                     }
+                }
+                editor_window::IDC_CLOSE => {
+                    SendMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
                 }
                 editor_window::IDC_DRAW_MODE => toggle_drawing_mode(),
                 editor_window::IDC_PEN => set_tool(canvas_window::Tool::Pen),

@@ -51,10 +51,13 @@ pub const IDC_SAVE_IMAGE: u32 = 2014;
 // 커서 상수 IDC_HAND와 겹치지 않게 이름을 달리한다
 pub const IDC_HAND_TOOL: u32 = 2015;
 pub const IDC_LENS: u32 = 2016;
+pub const IDC_CLOSE: u32 = 2017;
 
 // ---------- DPI 배율 (치수는 모두 96 DPI 기준 값) ----------
 
-const TOOLBAR_HEIGHT: i32 = 36;
+const TOOLBAR_HEIGHT: i32 = 32;
+// 창 맨 위에서 크기 조절로 쓰는 두께
+const TOP_RESIZE_BAND: i32 = 4;
 const GUTTER_WIDTH: i32 = 44;
 // 에디터 첫 행이 상단바 구분선에 붙지 않도록 주는 내부 여백
 const EDITOR_PADDING_TOP: i32 = 6;
@@ -79,6 +82,10 @@ pub unsafe fn toolbar_height() -> i32 {
     px(TOOLBAR_HEIGHT)
 }
 
+pub unsafe fn top_resize_band() -> i32 {
+    px(TOP_RESIZE_BAND)
+}
+
 pub unsafe fn gutter_width() -> i32 {
     px(GUTTER_WIDTH)
 }
@@ -86,9 +93,9 @@ pub unsafe fn gutter_width() -> i32 {
 /// 상단바 컨트롤이 겹치지 않는 최소 클라이언트 폭 (배지는 숨겨진 상태 기준).
 pub unsafe fn min_client_width() -> i32 {
     // 한/A 세그먼트 + 버튼 7개(탭·개행·Wrap·번역·그림판·투명도·항상 위)
-    let text_mode = TB_MARGIN + SEG_CELL_W * 2 + 16 + (BTN_W + BTN_GAP) * 6 + BTN_W + TB_MARGIN;
+    let text_mode = TB_LEFT + SEG_CELL_W * 2 + DRAG_GAP + (BTN_W + BTN_GAP) * 6 + BTN_W + TB_RIGHT;
     // 왼쪽 그리기 버튼 6개 + 오른쪽 공용 버튼 3개(그림판·투명도·항상 위)
-    let drawing_mode = TB_MARGIN + (BTN_W + BTN_GAP) * 6 + 16 + (BTN_W + BTN_GAP) * 2 + BTN_W + TB_MARGIN;
+    let drawing_mode = TB_LEFT + (BTN_W + BTN_GAP) * 6 + DRAG_GAP + (BTN_W + BTN_GAP) * 2 + BTN_W + TB_RIGHT;
     px(text_mode.max(drawing_mode))
 }
 
@@ -371,6 +378,18 @@ const BADGE_H: i32 = 18;
 const BADGE_PAD_X: i32 = 6;
 const BADGE_RADIUS: f32 = 4.0;
 const BADGE_GAP: i32 = 8;
+const APP_ICON_SIZE: i32 = 16;
+const CLOSE_GAP: i32 = 8;
+// 앱 아이콘 오른쪽, 첫 버튼이 시작하는 자리
+const TB_LEFT: i32 = TB_MARGIN + APP_ICON_SIZE + 8;
+// 항상 위 버튼 오른쪽에 닫기 버튼과 여백이 차지하는 폭
+const TB_RIGHT: i32 = CLOSE_GAP + BTN_W + TB_MARGIN;
+// 왼쪽·오른쪽 버튼 사이에 창을 끌 수 있게 항상 남겨 두는 폭
+const DRAG_GAP: i32 = 40;
+
+const CLOSE_HOVER_BG: COLORREF = rgb(0xC42B1C);
+const CLOSE_PRESSED_BG: COLORREF = rgb(0xB3271A);
+const CLOSE_HOVER_TEXT: COLORREF = rgb(0xFFFFFF);
 
 // Segoe Fluent Icons / Segoe MDL2 Assets 글리프
 const GLYPH_WRAP: &str = "\u{E751}";
@@ -384,6 +403,7 @@ const GLYPH_HAND: &str = "\u{F271}";
 const GLYPH_COPY: &str = "\u{E8C8}";
 const GLYPH_SAVE: &str = "\u{E74E}";
 const GLYPH_LENS: &str = "\u{F2B7}";
+const GLYPH_CLOSE: &str = "\u{E8BB}";
 // 탭·개행 표시 기호 (상단바 버튼과 에디터 표시에 같이 쓴다, Segoe UI Symbol)
 const MARK_TAB: &str = "→";
 const MARK_NEWLINE: &str = "↵";
@@ -406,9 +426,10 @@ enum Part {
     Copy,
     Save,
     Lens,
+    Close,
 }
 
-const ALL_PARTS: [Part; 16] = [
+const ALL_PARTS: [Part; 17] = [
     Part::Han,
     Part::Eng,
     Part::ModeBadge,
@@ -425,6 +446,7 @@ const ALL_PARTS: [Part; 16] = [
     Part::Copy,
     Part::Save,
     Part::Lens,
+    Part::Close,
 ];
 
 struct ToolbarState {
@@ -453,11 +475,14 @@ static mut G_TOOLBAR: ToolbarState = ToolbarState {
     tracking_leave: false,
 };
 static mut G_TOOLBAR_HWND: HWND = HWND(0 as _);
+// 상단바 왼쪽 끝의 앱 아이콘. main이 만들고 해제한다
+static mut G_APP_ICON: HICON = HICON(0 as _);
 static mut G_TOOLTIP_HWND: HWND = HWND(0 as _);
 
 struct ToolbarFonts {
     mode: HFONT,
     icon: HFONT,
+    close: HFONT,
     symbol: HFONT,
     badge: HFONT,
     mode_badge_w: i32,
@@ -513,6 +538,7 @@ unsafe fn delete_toolbar_fonts() {
     if let Some(f) = G_TB_FONTS.take() {
         let _ = DeleteObject(HGDIOBJ(f.mode.0));
         let _ = DeleteObject(HGDIOBJ(f.icon.0));
+        let _ = DeleteObject(HGDIOBJ(f.close.0));
         let _ = DeleteObject(HGDIOBJ(f.symbol.0));
         let _ = DeleteObject(HGDIOBJ(f.badge.0));
     }
@@ -524,14 +550,23 @@ pub unsafe fn refresh_toolbar_fonts() {
     let hdc = GetDC(None);
     let mode = create_font(px(14), FW_NORMAL.0 as i32, w!("Pretendard"));
     let icon = create_icon_font(hdc, px(16));
+    let close = create_icon_font(hdc, px(10));
     let symbol = create_font(px(16), FW_NORMAL.0 as i32, MARK_FONT_FACE);
     let badge = create_font(px(12), FW_NORMAL.0 as i32, w!("Segoe UI"));
     let mode_badge_w = text_width(hdc, badge, app_info::SHORTCUT_TOGGLE_MODE) + px(BADGE_PAD_X) * 2;
     let wrap_badge_w = text_width(hdc, badge, app_info::SHORTCUT_WORD_WRAP) + px(BADGE_PAD_X) * 2;
     ReleaseDC(None, hdc);
-    G_TB_FONTS = Some(ToolbarFonts { mode, icon, symbol, badge, mode_badge_w, wrap_badge_w });
+    G_TB_FONTS = Some(ToolbarFonts { mode, icon, close, symbol, badge, mode_badge_w, wrap_badge_w });
     if G_TOOLBAR_HWND != HWND(0 as _) {
         update_tooltip_rects(G_TOOLBAR_HWND);
+        let _ = InvalidateRect(G_TOOLBAR_HWND, None, false);
+    }
+}
+
+/// 상단바에 그릴 앱 아이콘을 바꾼다. 이전 아이콘은 이 호출 뒤에 해제해도 된다.
+pub unsafe fn set_app_icon(icon: HICON) {
+    G_APP_ICON = icon;
+    if G_TOOLBAR_HWND != HWND(0 as _) {
         let _ = InvalidateRect(G_TOOLBAR_HWND, None, false);
     }
 }
@@ -539,6 +574,7 @@ pub unsafe fn refresh_toolbar_fonts() {
 struct ToolbarLayout {
     /// 그림판 모드면 글 입력용 버튼 대신 그리기 버튼을 보여 준다
     drawing: bool,
+    app_icon: RECT,
     segment: RECT,
     han: RECT,
     eng: RECT,
@@ -551,6 +587,7 @@ struct ToolbarLayout {
     draw: RECT,
     opacity: RECT,
     pin: RECT,
+    close: RECT,
     /// 펜·지우개·손·색/굵기·복사·저장
     tools: [RECT; 6],
 }
@@ -558,7 +595,7 @@ struct ToolbarLayout {
 impl ToolbarLayout {
     /// 현재 모드에서 보이지 않는 버튼은 None.
     fn rect(&self, part: Part) -> Option<RECT> {
-        let common = matches!(part, Part::Draw | Part::Opacity | Part::Pin);
+        let common = matches!(part, Part::Draw | Part::Opacity | Part::Pin | Part::Close);
         let for_drawing = matches!(
             part,
             Part::Pen | Part::Eraser | Part::Hand | Part::PenStyle | Part::Copy | Part::Save
@@ -577,6 +614,7 @@ impl ToolbarLayout {
             Part::Draw => Some(self.draw),
             Part::Opacity => Some(self.opacity),
             Part::Pin => Some(self.pin),
+            Part::Close => Some(self.close),
             Part::Pen => Some(self.tools[0]),
             Part::Eraser => Some(self.tools[1]),
             Part::Hand => Some(self.tools[2]),
@@ -600,19 +638,21 @@ unsafe fn toolbar_layout(width: i32) -> ToolbarLayout {
     let ctrl_h = px(CTRL_H);
     let y = (h - ctrl_h) / 2;
     let margin = px(TB_MARGIN);
+    let left = px(TB_LEFT);
     let cell_w = px(SEG_CELL_W);
     let btn_w = px(BTN_W);
     let badge_h = px(BADGE_H);
     let badge_y = (h - badge_h) / 2;
 
-    let segment = rect_xywh(margin, y, cell_w * 2, ctrl_h);
+    let segment = rect_xywh(left, y, cell_w * 2, ctrl_h);
     let wrap_full_w = btn_w + wrap_badge_w + px(4);
     // 배지까지 모두 들어갈 폭이 아니면 배지를 숨긴다
-    let needed = margin * 2 + cell_w * 2 + px(BADGE_GAP) + mode_badge_w + px(16)
-        + wrap_full_w + (px(BTN_GAP) + btn_w) * 6;
+    let needed = left + cell_w * 2 + px(BADGE_GAP) + mode_badge_w + px(DRAG_GAP)
+        + wrap_full_w + (px(BTN_GAP) + btn_w) * 6 + px(TB_RIGHT);
     let show_badges = width >= needed;
 
-    let pin = rect_xywh(width - margin - btn_w, y, btn_w, ctrl_h);
+    let close = rect_xywh(width - margin - btn_w, y, btn_w, ctrl_h);
+    let pin = rect_xywh(close.left - px(CLOSE_GAP) - btn_w, y, btn_w, ctrl_h);
     let wrap_w = if show_badges { wrap_full_w } else { btn_w };
     let opacity = rect_xywh(pin.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
     let draw = rect_xywh(opacity.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
@@ -621,10 +661,11 @@ unsafe fn toolbar_layout(width: i32) -> ToolbarLayout {
     let newlines = rect_xywh(wrap.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
     let tabs = rect_xywh(newlines.left - px(BTN_GAP) - btn_w, y, btn_w, ctrl_h);
 
-    let tool = |i: i32| rect_xywh(margin + (btn_w + px(BTN_GAP)) * i, y, btn_w, ctrl_h);
+    let tool = |i: i32| rect_xywh(left + (btn_w + px(BTN_GAP)) * i, y, btn_w, ctrl_h);
 
     ToolbarLayout {
         drawing: G_TOOLBAR.flags.drawing,
+        app_icon: rect_xywh(margin, (h - px(APP_ICON_SIZE)) / 2, px(APP_ICON_SIZE), px(APP_ICON_SIZE)),
         segment,
         han: rect_xywh(segment.left, y, cell_w, ctrl_h),
         eng: rect_xywh(segment.left + cell_w, y, cell_w, ctrl_h),
@@ -639,6 +680,7 @@ unsafe fn toolbar_layout(width: i32) -> ToolbarLayout {
         draw,
         opacity,
         pin,
+        close,
         tools: [tool(0), tool(1), tool(2), tool(3), tool(4), tool(5)],
     }
 }
@@ -714,6 +756,7 @@ unsafe fn part_command(part: Part) -> u32 {
         Part::Draw => IDC_DRAW_MODE,
         Part::Opacity => IDC_OPACITY_BUTTON,
         Part::Pin => IDC_ALWAYS_ON_TOP_CHECK,
+        Part::Close => IDC_CLOSE,
         Part::Pen => IDC_PEN,
         Part::Eraser => IDC_ERASER,
         Part::Hand => IDC_HAND_TOOL,
@@ -779,6 +822,15 @@ unsafe extern "system" fn toolbar_wnd_proc(
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        WM_NCHITTEST => {
+            // 버튼이 없는 곳과 맨 위 크기 조절 띠는 메인 창이 받아 이동·크기 조절로 처리한다
+            let mut pt = POINT { x, y };
+            let _ = ScreenToClient(hwnd, &mut pt);
+            if pt.y < top_resize_band() || hit_test(hwnd, pt.x, pt.y).is_none() {
+                return LRESULT(HTTRANSPARENT as isize);
+            }
+            LRESULT(HTCLIENT as isize)
+        }
         WM_SIZE => {
             update_tooltip_rects(hwnd);
             let _ = InvalidateRect(hwnd, None, false);
@@ -821,6 +873,10 @@ unsafe extern "system" fn toolbar_wnd_proc(
             let _ = InvalidateRect(hwnd, None, false);
             if let Some(part) = pressed {
                 if hit_test(hwnd, x, y) == Some(part) {
+                    if part == Part::Close {
+                        // 창이 숨으면 WM_MOUSELEAVE가 오지 않아 다시 열 때 빨갛게 남는다
+                        G_TOOLBAR.hover = None;
+                    }
                     let id = part_command(part);
                     let parent = GetParent(hwnd).unwrap_or_default();
                     SendMessageW(
@@ -986,6 +1042,11 @@ unsafe fn paint_toolbar(hwnd: HWND) {
             }
         }
 
+        if is_pressed(Part::Close) || is_hover(Part::Close) {
+            let color = if is_pressed(Part::Close) { CLOSE_PRESSED_BG } else { CLOSE_HOVER_BG };
+            fill_round_rect(g, layout.close, px(BTN_RADIUS as i32) as f32, color);
+        }
+
         // 색/굵기 버튼: 지금 펜으로 찍은 점 모양
         if let Some(r) = layout.rect(Part::PenStyle) {
             let size = px((flags.pen_width as i32).min(CTRL_H - 8));
@@ -1007,6 +1068,11 @@ unsafe fn paint_toolbar(hwnd: HWND) {
         }
 
         GdipDeleteGraphics(g);
+    }
+
+    if G_APP_ICON != HICON(0 as _) {
+        let r = layout.app_icon;
+        let _ = DrawIconEx(hdc, r.left, r.top, G_APP_ICON, r.right - r.left, r.bottom - r.top, 0, None, DI_NORMAL);
     }
 
     // 글자 (GDI, ClearType)
@@ -1036,6 +1102,8 @@ unsafe fn paint_toolbar(hwnd: HWND) {
         icon(GLYPH_DRAW, layout.draw, flags.drawing);
         icon(GLYPH_OPACITY, layout.opacity, flags.transparency > 0);
         icon(if flags.topmost { GLYPH_PINNED } else { GLYPH_PIN }, layout.pin, flags.topmost);
+        let close_color = if is_hover(Part::Close) { CLOSE_HOVER_TEXT } else { t.text };
+        draw_text_centered(hdc, fonts.close, GLYPH_CLOSE, layout.close, close_color);
 
         if let Some(r) = layout.rect(Part::ModeBadge) {
             draw_text_centered(hdc, fonts.badge, app_info::SHORTCUT_TOGGLE_MODE, r, t.text_secondary);
@@ -1067,6 +1135,7 @@ unsafe fn part_tooltip(part: Part) -> String {
         Part::Draw => "Drawing canvas".to_string(),
         Part::Opacity => format!("Transparency  ({}%)", G_TOOLBAR.flags.transparency),
         Part::Pin => "Always on top".to_string(),
+        Part::Close => "Close to tray".to_string(),
         Part::Pen => "Pen  (P)".to_string(),
         Part::Eraser => "Eraser  (E)  ·  Clear all  (Del)".to_string(),
         Part::Hand => "Hand: drag to move  (H)".to_string(),
@@ -1879,5 +1948,27 @@ pub unsafe fn cleanup() {
     if G_GDIPLUS_TOKEN != 0 {
         GdiplusShutdown(G_GDIPLUS_TOKEN);
         G_GDIPLUS_TOKEN = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_toolbar_fits_at_min_width_with_drag_space() {
+        unsafe {
+            let width = min_client_width();
+            for drawing in [false, true] {
+                let layout = ToolbarLayout { drawing, ..toolbar_layout(width) };
+                let mut rects: Vec<RECT> = ALL_PARTS.into_iter().filter_map(|p| layout.rect(p)).collect();
+                rects.push(layout.app_icon);
+                rects.sort_by_key(|r| r.left);
+                assert!(rects[0].left >= 0 && rects.last().unwrap().right <= width);
+                let gaps: Vec<i32> = rects.windows(2).map(|r| r[1].left - r[0].right).collect();
+                assert!(gaps.iter().all(|&g| g >= 0), "겹침: {gaps:?}");
+                assert!(gaps.iter().any(|&g| g >= px(DRAG_GAP)), "끌 자리 없음: {gaps:?}");
+            }
+        }
     }
 }

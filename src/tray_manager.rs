@@ -56,9 +56,9 @@ unsafe fn load_tray_icon(hinstance: HINSTANCE) -> HICON {
         .unwrap_or_default()
 }
 
-/// 제목 표시줄 배경에 맞는 창 아이콘 (작은/큰). 호출자가 DestroyIcon 한다.
-pub unsafe fn load_window_icons(hinstance: HINSTANCE, dpi: u32) -> (HICON, HICON) {
-    let id = icon_for_dark_background(system_theme::caption_is_dark());
+/// 어둡거나 밝은 배경에 맞는 창 아이콘 (작은/큰). 호출자가 DestroyIcon 한다.
+pub unsafe fn load_window_icons(hinstance: HINSTANCE, dpi: u32, dark: bool) -> (HICON, HICON) {
+    let id = icon_for_dark_background(dark);
     let load = |metric_x: SYSTEM_METRICS_INDEX, metric_y: SYSTEM_METRICS_INDEX| {
         LoadImageW(
             hinstance,
