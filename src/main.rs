@@ -1263,9 +1263,11 @@ fn redraws_text(msg: u32, wparam: WPARAM) -> bool {
     }
 }
 
-/// 클립보드의 유니코드 텍스트. 텍스트가 없거나 열 수 없으면 None.
+/// 클립보드에서 붙여넣을 글. 텍스트가 없고 탐색기에서 복사한 파일이 있으면 전체 경로를 한 줄에 하나씩 돌려준다.
+/// 둘 다 없거나 클립보드를 열 수 없으면 None.
 unsafe fn clipboard_text(owner: HWND) -> Option<String> {
     const CF_UNICODETEXT: u32 = 13;
+    const CF_HDROP: u32 = 15;
     OpenClipboard(owner).ok()?;
     let mut text = None;
     if let Ok(handle) = GetClipboardData(CF_UNICODETEXT) {
@@ -1279,9 +1281,26 @@ unsafe fn clipboard_text(owner: HWND) -> Option<String> {
             text = Some(String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len)));
             let _ = GlobalUnlock(hglobal);
         }
+    } else if let Ok(handle) = GetClipboardData(CF_HDROP) {
+        text = file_paths_text(HDROP(handle.0));
     }
     let _ = CloseClipboard();
     text
+}
+
+/// 파일 목록의 전체 경로를 줄바꿈으로 이은 글. 목록이 비었으면 None.
+unsafe fn file_paths_text(files: HDROP) -> Option<String> {
+    let count = DragQueryFileW(files, u32::MAX, None);
+    let paths: Vec<String> = (0..count)
+        .map(|i| {
+            let len = DragQueryFileW(files, i, None) as usize;
+            // 끝의 NUL까지 담을 자리
+            let mut path = vec![0u16; len + 1];
+            let copied = DragQueryFileW(files, i, Some(&mut path)) as usize;
+            String::from_utf16_lossy(&path[..copied])
+        })
+        .collect();
+    (!paths.is_empty()).then(|| paths.join("\r\n"))
 }
 
 // 메시지가 만들어질 당시의 키 상태 (GetAsyncKeyState는 처리 시점 상태라 빠른 입력에서 어긋난다)
@@ -1336,7 +1355,7 @@ unsafe fn edit_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
     }
 
     // Ctrl+V·우클릭 붙여넣기 모두 WM_PASTE로 온다. LF·CR 개행을 CRLF로 맞춰 넣는다
-    // (EDIT는 CRLF만 줄바꿈으로 보여 준다). 클립보드에 텍스트가 없으면 기본 동작에 맡긴다.
+    // (EDIT는 CRLF만 줄바꿈으로 보여 준다). 클립보드에 텍스트도 파일도 없으면 기본 동작에 맡긴다.
     if msg == WM_PASTE {
         if let Some(text) = clipboard_text(hwnd) {
             let mut buf = editor_window::EditBuffer(hwnd);
@@ -1351,6 +1370,42 @@ unsafe fn edit_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 탐색기가 클립보드에 넣는 것과 같은 파일 목록(DROPFILES + NUL로 끝나는 경로들 + NUL)
+    unsafe fn file_list(paths: &[&str]) -> HGLOBAL {
+        use windows::Win32::System::Memory::{GlobalAlloc, GMEM_MOVEABLE};
+        const HEADER_LEN: usize = 20;
+        let mut chars: Vec<u16> = Vec::new();
+        for path in paths {
+            chars.extend(path.encode_utf16().chain([0]));
+        }
+        chars.push(0);
+        let mut bytes = vec![0u8; HEADER_LEN];
+        bytes[0] = HEADER_LEN as u8; // pFiles: 경로가 시작하는 위치
+        bytes[16] = 1; // fWide: UTF-16 경로
+        bytes.extend(chars.iter().flat_map(|c| c.to_le_bytes()));
+        let hglobal = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).unwrap();
+        let ptr = GlobalLock(hglobal) as *mut u8;
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        let _ = GlobalUnlock(hglobal);
+        hglobal
+    }
+
+    #[test]
+    fn test_copied_files_become_one_path_per_line() {
+        let text_of = |paths: &[&str]| unsafe {
+            let hglobal = file_list(paths);
+            let text = file_paths_text(HDROP(hglobal.0));
+            let _ = GlobalFree(hglobal);
+            text
+        };
+        assert_eq!(text_of(&[r"D:\work\a.zip"]).as_deref(), Some(r"D:\work\a.zip"));
+        assert_eq!(
+            text_of(&[r"D:\한글 폴더\辞書.zip", r"D:\work\b"]).as_deref(),
+            Some("D:\\한글 폴더\\辞書.zip\r\nD:\\work\\b")
+        );
+        assert_eq!(text_of(&[]), None);
+    }
 
     #[test]
     fn test_composer_backspace_syllable_in_main_flow() {
