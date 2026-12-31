@@ -34,6 +34,7 @@ pub const IDM_ABOUT: u32 = 1007;
 pub const IDM_THEME_SYSTEM: u32 = 1008;
 pub const IDM_THEME_LIGHT: u32 = 1009;
 pub const IDM_THEME_DARK: u32 = 1010;
+pub const IDM_VOLUME_KEYS: u32 = 1011;
 
 // NOTIFYICON_VERSION_4 키보드 선택 (NIN_SELECT | NINF_KEY)
 pub const NIN_KEYSELECT: u32 = NIN_SELECT | 0x1;
@@ -193,6 +194,12 @@ pub unsafe fn show_context_menu(
         IDM_GLOBAL_HOTKEY,
         &format!("Global Hotkey ({})", app_info::SHORTCUT_OPEN_WINDOW),
         cfg.global_hotkey_open,
+    );
+    append_item(
+        hmenu,
+        IDM_VOLUME_KEYS,
+        &format!("Volume Keys ({})", app_info::SHORTCUT_VOLUME),
+        cfg.volume_keys,
     );
     append_item(hmenu, IDM_START_WITH_WINDOWS, "Start with Windows", cfg.start_with_windows);
     AppendMenuW(hmenu, MF_SEPARATOR, 0, None).ok();

@@ -195,6 +195,9 @@ pub struct AppConfig {
     pub word_wrap: bool,
     #[serde(default)]
     pub global_hotkey_open: bool,
+    /// Scroll Lock·Pause 키로 Windows 볼륨을 조절
+    #[serde(default)]
+    pub volume_keys: bool,
     /// 창 투명도(%). 0 = 불투명, 최대 `MAX_TRANSPARENCY`.
     #[serde(default)]
     pub transparency: u8,
@@ -226,6 +229,7 @@ impl Default for AppConfig {
             start_with_windows: false,
             word_wrap: default_word_wrap(),
             global_hotkey_open: false,
+            volume_keys: false,
             transparency: 0,
             show_tabs: false,
             show_newlines: false,

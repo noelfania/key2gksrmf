@@ -60,13 +60,14 @@ alwaysApply: true
 - 설정 영속화(JSON), Windows 시작 프로그램(레지스트리 Run) 옵션
 - 창 위치·크기 저장 및 복원
 - 전역 단축키 Ctrl+Alt+Shift+G 창 열기 (기본 off)
+- 볼륨 키: Scroll Lock·Pause로 Windows 볼륨 조절 (기본 off)
 
 **Out-of-Scope (제외)**
 
 - 웹·모바일·크로스플랫폼 GUI 프레임워크 전환
 - 원격 동기화·계정·클라우드 저장 내장
 - macOS/Linux 포팅
-- 전역 물리키 훅 (입력 창 포커스 안에서만 변환)
+- 다른 앱에서의 입력 변환 (입력 창 포커스 안에서만 변환, 전역 키보드 훅은 볼륨 키에만 사용)
 
 ---
 
@@ -92,6 +93,7 @@ alwaysApply: true
 | 한글 엔진 | `src/hangul_engine.rs` | `HangulComposer`, 두벌식 조합 순수 로직 |
 | 에디터 창 | `src/editor_window.rs` | 상단바·거터·`EDIT` 생성/리사이즈, 팔레트, DPI 배율 |
 | 트레이 | `src/tray_manager.rs` | 아이콘, 컨텍스트 메뉴, 테마별 아이콘 |
+| 볼륨 키 | `src/volume_keys.rs` | Scroll Lock·Pause 키보드 훅, Windows 볼륨 조절 |
 | 설정 | `src/config_store.rs` | JSON 로드/저장 |
 | 시작 프로그램 | `src/startup_registry.rs` | Run 레지스트리 동기화 |
 | 폰트 | `src/font_manager.rs` | 내장 폰트 등록·적용 |
@@ -138,7 +140,7 @@ alwaysApply: true
 
 - **클릭 / Enter**: 창 열기·숨기기 토글 (키보드 Win+B로도 접근)
 - **더블클릭**: 창 표시 및 포커스
-- **우클릭**: 컨텍스트 메뉴 — Open/Hide(기본 항목), 항상 위, Word Wrap(Alt+Z), 테마(Theme), 전역 단축키 Ctrl+Alt+Shift+G(기본 off), Windows 시작 시 기동, GitHub, 종료
+- **우클릭**: 컨텍스트 메뉴 — Open/Hide(기본 항목), 항상 위, Word Wrap(Alt+Z), 테마(Theme), 전역 단축키 Ctrl+Alt+Shift+G(기본 off), 볼륨 키(Volume Keys, 기본 off), Windows 시작 시 기동, GitHub, 종료
 - 아이콘: 작업 표시줄 테마에 맞춰 검은/흰 '나', 툴팁에 `key2gksrmf 64bit {version}`, 탐색기 재시작 시 자동 재등록
 
 ### 3.5 복사·붙여넣기
