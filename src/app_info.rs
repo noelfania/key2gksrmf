@@ -16,6 +16,7 @@ pub const SHORTCUT_TOGGLE_MODE: &str = "F1";
 pub const SHORTCUT_LENS: &str = "F2";
 pub const SHORTCUT_WORD_WRAP: &str = "Alt+Z";
 pub const SHORTCUT_OPEN_WINDOW: &str = "Ctrl+Alt+Shift+G";
+pub const SHORTCUT_VOLUME: &str = "Scroll Lock -, Pause +";
 
 #[cfg(target_arch = "x86_64")]
 const BITNESS_LABEL: &str = "64bit";

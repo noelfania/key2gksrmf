@@ -23,6 +23,7 @@ mod screen_ocr;
 mod startup_registry;
 mod system_theme;
 mod tray_manager;
+mod volume_keys;
 mod window_opacity;
 
 use windows::{
@@ -56,8 +57,8 @@ use config_store::ThemeMode;
 use input_controller::{InputController, InputMode, KeyEvent, KeyResult};
 use tray_manager::{
     IDM_ABOUT, IDM_ALWAYS_ON_TOP, IDM_EXIT, IDM_GLOBAL_HOTKEY, IDM_START_WITH_WINDOWS,
-    IDM_THEME_DARK, IDM_THEME_LIGHT, IDM_THEME_SYSTEM, IDM_TOGGLE_WINDOW, IDM_WORD_WRAP,
-    NIN_KEYSELECT, WM_TRAY,
+    IDM_THEME_DARK, IDM_THEME_LIGHT, IDM_THEME_SYSTEM, IDM_TOGGLE_WINDOW, IDM_VOLUME_KEYS,
+    IDM_WORD_WRAP, NIN_KEYSELECT, WM_TRAY,
 };
 
 // EditControl 메시지 상수 (windows 크레이트 미노출)
@@ -402,6 +403,26 @@ unsafe fn toggle_global_hotkey(hwnd: HWND) {
     }
 }
 
+unsafe fn toggle_volume_keys(hwnd: HWND) {
+    let cfg = G_CONFIG.as_mut().unwrap();
+    if cfg.volume_keys {
+        volume_keys::disable();
+        cfg.volume_keys = false;
+    } else if volume_keys::enable(hwnd) {
+        cfg.volume_keys = true;
+    } else {
+        let app_name = app_info::to_wide(app_info::APP_NAME);
+        MessageBoxW(
+            None,
+            w!("볼륨 키를 켜지 못했습니다."),
+            PCWSTR(app_name.as_ptr()),
+            MB_ICONWARNING | MB_OK,
+        );
+        return;
+    }
+    config_store::save(cfg);
+}
+
 unsafe fn set_input_mode(mode: InputMode) {
     input().set_mode(mode);
     sync_toolbar();
@@ -704,6 +725,12 @@ unsafe fn run() {
     if cfg.global_hotkey_open && !register_open_hotkey(hwnd) {
         if let Some(c) = G_CONFIG.as_mut() {
             c.global_hotkey_open = false;
+            config_store::save(c);
+        }
+    }
+    if cfg.volume_keys && !volume_keys::enable(hwnd) {
+        if let Some(c) = G_CONFIG.as_mut() {
+            c.volume_keys = false;
             config_store::save(c);
         }
     }
@@ -1064,6 +1091,11 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
 
+        volume_keys::WM_VOLUME_STEP => {
+            volume_keys::step(hwnd, wparam);
+            LRESULT(0)
+        }
+
         WM_COMMAND => {
             let notif = (wparam.0 >> 16) as u16;
             let ctrl_id = (wparam.0 & 0xFFFF) as u16;
@@ -1172,6 +1204,7 @@ unsafe extern "system" fn wnd_proc(
                 IDM_WORD_WRAP => toggle_word_wrap(hwnd),
                 IDM_START_WITH_WINDOWS => toggle_start_with_windows(),
                 IDM_GLOBAL_HOTKEY => toggle_global_hotkey(hwnd),
+                IDM_VOLUME_KEYS => toggle_volume_keys(hwnd),
                 IDM_THEME_SYSTEM => set_theme_mode(hwnd, ThemeMode::System),
                 IDM_THEME_LIGHT => set_theme_mode(hwnd, ThemeMode::Light),
                 IDM_THEME_DARK => set_theme_mode(hwnd, ThemeMode::Dark),
@@ -1239,6 +1272,7 @@ unsafe extern "system" fn wnd_proc(
 
         WM_DESTROY => {
             save_window_bounds(hwnd);
+            volume_keys::disable();
             cleanup_embedded_font();
             canvas_window::cleanup();
             lens_window::disable();
