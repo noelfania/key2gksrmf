@@ -6,6 +6,8 @@ key2gksrmf의 버전별 변경 내역입니다. 형식은 [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-01
+
 ### Added
 
 - 에디터 여러 단계 되돌리기: `Ctrl+Z`를 거듭 누르면 계속 과거로 간다 (이전에는 한 단계뿐이라 다시 누르면 되돌리기가 취소됐다). `Ctrl+Y`·`Ctrl+Shift+Z`로 다시 실행. 띄어쓰기·줄바꿈까지 낱말 하나씩, 지우기는 연속으로 지운 만큼 되돌리고, 조합 중이면 조합 중인 글자까지 되돌린다.
@@ -177,7 +179,8 @@ key2gksrmf의 버전별 변경 내역입니다. 형식은 [Keep a Changelog](htt
 
 - 첫 릴리스. 트레이 상주 에디터에서 물리키를 두벌식 한글로 조합.
 
-[Unreleased]: https://github.com/noelfania/key2gksrmf/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/noelfania/key2gksrmf/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/noelfania/key2gksrmf/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/noelfania/key2gksrmf/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/noelfania/key2gksrmf/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/noelfania/key2gksrmf/compare/v0.3.0...v0.3.1
